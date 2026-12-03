@@ -1,4 +1,3 @@
-import { dexCatalog, dexItem, exactDexMatch, findDexItem } from './direct.js';
 import { automaticSources, extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
 export const formats = {
@@ -11,7 +10,6 @@ export const formats = {
 export const providers = {
   ...webSources,
   kitsu: { name: 'Kitsu', url: 'https://kitsu.app/' },
-  dex: { name: 'MangaDex', url: 'https://mangadex.org/' },
   archive: { name: 'Internet Archive', url: 'https://archive.org/details/comics' },
   web: { name: 'Pepper&Carrot', url: 'https://www.peppercarrot.com/' },
   local: { name: 'On this device' },
@@ -125,12 +123,8 @@ function cached(url) {
 
 const snapshot = () => cached(new URL('../data/catalog.json', import.meta.url).href);
 
-export function mergeSeriesResults(primary, metadata) {
-  return [...primary, ...metadata.filter(item => !exactDexMatch(item, primary))];
-}
-
 export async function searchSeries(options) {
-  const sources = [...(extraSourcesEnabled ? automaticSources(options.type) : []), 'dex'];
+  const sources = extraSourcesEnabled ? automaticSources(options.type) : ['kitsu'];
   const responses = await Promise.allSettled([
     ...sources.map(provider => catalog({ ...options, provider })),
   ]);
@@ -159,14 +153,6 @@ export function mergeReadingResults(items) {
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
   if (provider === 'all' && extraSourcesEnabled) return searchSeries({ type, query, page, size, sort });
   if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.search(provider, { type, query, page, sort });
-  if (provider === 'dex') {
-    try {
-      const result = await dexCatalog({ type, query, page, size, sort });
-      if (result) return result;
-    } catch { /* Show the bundled index during service outages. */ }
-    const saved = indexPage((await snapshot()).dex, { type, query, page, size, sort });
-    return { ...saved, items: saved.items.map(item => ({ ...item, chapterAvailability: 'unverified' })), cached: true };
-  }
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
     return provider === 'kitsu'
@@ -212,13 +198,6 @@ export async function itemByKey(key) {
   const [provider, id] = String(key).split(':');
   if (!safeId.test(id ?? '')) return null;
   if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.item(provider, id);
-  if (provider === 'dex') {
-    try {
-      const item = await dexItem(id);
-      if (item) return item;
-    } catch { /* Bookmarked metadata remains available offline. */ }
-    return (await snapshot()).dex.find(item => item.key === key) ?? null;
-  }
   try {
     if (provider === 'kitsu' && /^\d+$/.test(id)) return kitsuItem((await cached(KITSU + '/' + id)).data);
     if (provider === 'archive') {
@@ -229,13 +208,6 @@ export async function itemByKey(key) {
     return (await snapshot())[provider]?.find(item => item.key === key) ?? null;
   }
   return null;
-}
-
-export async function readableSeries(item) {
-  if (item.provider === 'dex') return item;
-  if (item.provider !== 'kitsu' && !isExtraSource(item.provider)) return null;
-  const match = await findDexItem({ ...item, provider: 'kitsu' }, (await snapshot()).dex);
-  return match && sameEdition(item, match) ? match : null;
 }
 
 export async function archivePages(item) {

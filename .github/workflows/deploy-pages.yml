@@ -20,8 +20,6 @@ jobs:
       - run: npm test
       - name: Build optional browser app
         run: npm run build
-        env:
-          ZUKIMANGA_READER_URL: ${{ vars.ZUKIMANGA_READER_URL }}
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

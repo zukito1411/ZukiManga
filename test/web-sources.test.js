@@ -71,7 +71,7 @@ test('on-device alternatives open only verified matching chapter IDs with a comp
     if (url.pathname === '/chapters/42-2/example-chapter-2') return new Response(page(1) + page(2));
     throw Error('Unexpected request: ' + value);
   } });
-  const matches = await reader.alternatives({ ...series, provider: 'dex' }, ['pill']);
+  const matches = await reader.alternatives({ ...series, provider: 'kitsu' }, ['pill']);
   assert.equal(matches.choices.length, 1);
   const second = matches.choices[0].chapters[1];
   const result = await reader.chapter(second.key);

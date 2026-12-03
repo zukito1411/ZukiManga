@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chapterCoverage, englishChapters, loadEnglishChapters, nextEnglishChapter } from '../src/chapters.js';
-import { mergeSeriesResults } from '../src/catalog.js';
 
 const chapter = (id, number, volume = '1', language = 'en') => ({ id, number, volume, language, pages: 10 });
 
@@ -58,11 +57,4 @@ test('missing volume metadata cannot put chapter 3 ahead of chapter 1 or create 
   const rows = englishChapters([chapter('three', '3', ''), chapter('one', '1', '1'), chapter('two', '2', '2')]);
   assert.deepEqual(rows.map(row => row.id), ['one', 'two', 'three']);
   assert.deepEqual(chapterCoverage(rows).gaps, []);
-});
-
-test('federated title search retains metadata-only titles without duplicating matched editions', () => {
-  const hosted = { title: 'Example', type: 'manga', year: '2020', aliases: ['Other name'] };
-  const matched = { title: 'Other name', type: 'manga', year: '2020' };
-  const missing = { title: 'Another series', type: 'manhwa' };
-  assert.deepEqual(mergeSeriesResults([hosted], [matched, missing]), [hosted, missing]);
 });

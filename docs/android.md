@@ -1,8 +1,7 @@
 # ZukiManga Android releases
 
-The APK bundles the existing UI, catalog snapshot and source adapters. MangaDex
-metadata uses Android HTTPS requests through a fixed in-process WebView request
-handler. Chapter images stream through the same native handler. No HTTP listener,
+The APK bundles the UI, catalog snapshot and source adapters. MangaKatana and
+MangaPill requests use a fixed in-process WebView HTTPS handler. Chapter images stream through the same native handler. No HTTP listener,
 remote ZukiManga gateway, ChatGPT account, microG, Render or Cloudflare is needed.
 Internet and the manga providers are still required for online reading. This does
 not add missing chapters to a provider or guarantee every title is available.
@@ -10,8 +9,8 @@ Imported CBZ, ZIP and image files remain on the device and can be read offline.
 
 The Android package is `com.zukito.zukimanga`, with Android 8.0 or newer required.
 External links open in the browser. The app enables neither cleartext requests nor
-unrestricted file access. Native source requests allow only MangaDex's HTTPS API
-and image hosts, checking redirect destinations as well. Reading progress and
+unrestricted file access. Native source requests allow only the configured reading sites
+and their image hosts, checking redirect destinations as well. Reading progress and
 imports use the APK's WebView storage; existing browser data is a separate store.
 
 ## Build
@@ -60,5 +59,6 @@ Android releases**, deleting older Android releases and their version tags. The
 private signing draft and unrelated releases are excluded. A failed build or
 publication does not prune anything. No monthly hosted reader service is involved.
 
-The optional GitHub Pages site remains a browser version. MangaDex reading there
-still needs a separately configured gateway; the Android APK does not use it.
+The optional GitHub Pages site supports metadata browsing, public-domain comics,
+Pepper&Carrot and imports. MangaKatana and MangaPill chapters require the APK.
+MangaDex and its optional hosted gateway have been removed.

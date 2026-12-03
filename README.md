@@ -13,7 +13,7 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 - Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
 - Read every chapter in continuous vertical scroll. Pages keep their natural proportions, progress follows the visible page, and saved positions resume in scroll mode. Pages start at fit width; reading-size buttons enlarge them up to 200%, with native pinch zoom also available. The last page links to the next listed chapter; numbering gaps are explicit and offer another-source lookup.
 - Chapter lists fetch every available English source page before display. Chapters use numeric order, including decimal numbers and volume resets, and duplicate releases are merged across pages. Missing volume labels do not move later chapters ahead of earlier ones.
-- Android defaults to combined English reading providers: MangaKatana for manga, manhwa and manhua, MangaPill for manga, and MangaDex. Exact editions are grouped with source choices. Missing chapters can be checked against other providers. Kitsu remains an optional title index. See [reading sources and coverage](docs/sources.md).
+- Android defaults to combined English reading providers: MangaKatana for manga, manhwa and manhua, MangaPill for manga. Exact editions are grouped with source choices. Missing chapters can be checked against other providers. Kitsu remains an optional title index. See [reading sources and coverage](docs/sources.md).
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources
@@ -24,12 +24,11 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 | [MangaKatana](https://mangakatana.com/) | Android English manga, manhwa and manhua catalogs, complete source indexes and page manifests |
 | [MangaPill](https://mangapill.com/) | Android English manga search, full chapter indexes and page images |
 | [Weeb Central](https://weebcentral.com/) | Optional Android English reading source; source verification may block requests |
-| [MangaDex](https://mangadex.org/) | Live title search, hosted chapters in English, and translator credits |
 | [Internet Archive](https://archive.org/details/comics) | English comic listings marked public domain and available scans |
 | [Pepper&Carrot](https://www.peppercarrot.com/) | English webcomic episodes by David Revoy and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Your files | Offline CBZ, ZIP, JPEG, PNG, WebP, GIF, and AVIF reading |
 
-Kitsu provides metadata and uses matching MangaDex titles for in-app chapters. Some catalog entries have editions sold or hosted only by their publisher. Imported files stay on the current device. The app has no account, tracking, or ads. Remote services receive catalog and cover requests and apply their own terms.
+Kitsu provides metadata. On Android, matching MangaKatana or MangaPill editions supply in-app chapters when available. Some catalog entries have editions sold or hosted only by their publisher. Imported files stay on the current device. The app has no account, tracking, or ads. Remote services receive catalog and cover requests and apply their own terms.
 
 ## Install and use offline
 
@@ -44,19 +43,17 @@ Requires Node.js 22 or newer. No packages are required.
     npm test
     npm run build
     npm run dev
-    npm run chapters:audit -- chapter-audit.json
+    npm run providers:audit -- provider-audit.json
 
 The local site defaults to http://localhost:5173/. Set BASE_PATH=/ZukiManga/ to test the GitHub project path and PORT to change the port.
 
-Only the browser version requires a server-side reader service for MangaDex. The Android APK uses its native network adapter instead. GitHub Pages hosts the app; your own Cloudflare Worker or Node.js server hosts `reader/gateway.mjs`. No ChatGPT subscription is required for either. See [optional browser hosting](docs/hosting.md) for deployment and local development. The APK requires neither a reader URL nor hosting credentials.
+The Android APK uses its native network adapter for MangaKatana and MangaPill. No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
 
-Requests from scanlation groups to remove their own chapters can be handled by setting DEX_EXCLUDED_GROUPS or DEX_EXCLUDED_CHAPTERS on the Worker to comma-separated MangaDex IDs. The chapter reader shows MangaDex and available group credits.
+MangaDex has been removed from search, discovery, chapter reading and native network access. Saved titles and previous progress remain on the device. Old chapter bookmarks open the title's current reading options, and associated imported chapters keep their original library keys. Page positions are not transferred between different scans.
 
-Run npm run catalog:refresh to refresh the bundled Kitsu, MangaDex, Internet Archive, and Pepper&Carrot metadata before committing. The release build uses the checked-in snapshot, so a provider outage does not block deployment.
+Run `npm run catalog:refresh` to refresh the bundled Kitsu, Internet Archive and Pepper&Carrot metadata before committing. The release build uses the checked-in snapshot, so a provider outage does not block deployment.
 
-The chapter audit checks every bundled MangaDex title through the configured reader service and writes an optional JSON coverage report. It reports English availability, numbering gaps, and failed or truncated indexes. It does not establish that every published chapter exists, that every image is online, or that all titles on the internet are indexed. It is a manual network check and does not run in deployment CI.
-
-For the optional browser version, deploy the reader separately and set the ZUKIMANGA_READER_URL repository variable before manually publishing GitHub Pages. The Android release workflow does not need that URL or any hosting account. The browser also enforces English on chapter lists and saved chapter links.
+The provider audit checks representative manga, manhwa and manhua indexes and sampled chapter images. It reports English source availability, numbering gaps and failed requests. It cannot establish that every published chapter or every image is online. It is a manual network check and does not run in deployment CI.
 
 Every push to main builds and publishes a signed Android release APK, retaining the five newest published APK releases. The GitHub Pages workflow is manual and builds the optional browser version. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** to enable deployment.
 

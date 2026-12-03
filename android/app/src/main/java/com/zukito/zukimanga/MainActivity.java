@@ -25,17 +25,13 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Collections;
 import java.util.Map;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
-import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final String HOST = "appassets.androidplatform.net";
     private static final String HOME = "https://" + HOST + "/index.html";
     private static final String AGENT = "ZukiManga/1.0 (Android; https://github.com/zukito1411/ZukiManga)";
     private static final int FILE_REQUEST = 41;
-    private final ExecutorService reports = Executors.newSingleThreadExecutor();
     private WebView web;
     private ValueCallback<Uri[]> fileResult;
 
@@ -127,7 +123,6 @@ public final class MainActivity extends Activity {
     }
 
     private WebResourceResponse remote(String target) {
-        long start = System.currentTimeMillis();
         try {
             HttpsURLConnection connection = connect(target);
             int status = connection.getResponseCode();
@@ -153,30 +148,20 @@ public final class MainActivity extends Activity {
             Map<String, String> headers = new HashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");
-            for (String key : new String[]{"Retry-After", "Content-Length", "X-Cache"}) {
+            for (String key : new String[]{"Retry-After", "Content-Length"}) {
                 String value = connection.getHeaderField(key);
                 if (value != null) headers.put(key, value);
             }
             InputStream body = status < 400 ? connection.getInputStream() : connection.getErrorStream();
             if (body == null) body = new ByteArrayInputStream(new byte[0]);
             HttpsURLConnection active = connection;
-            String finalTarget = target;
-            boolean success = status >= 200 && status < 300;
-            boolean cached = headers.getOrDefault("X-Cache", "").matches("(?i)^(HIT|REVALIDATED).*");
             InputStream stream = new FilterInputStream(body) {
-                private long bytes;
                 private boolean closed;
-                @Override public int read() throws IOException { int value = in.read(); if (value >= 0) bytes++; return value; }
-                @Override public int read(byte[] buffer, int offset, int count) throws IOException {
-                    int size = in.read(buffer, offset, count); if (size > 0) bytes += size; return size;
-                }
                 @Override public void close() throws IOException {
                     if (closed) return;
                     closed = true;
                     try { super.close(); } finally {
                         active.disconnect();
-                        if (Uri.parse(finalTarget).getHost().endsWith(".mangadex.network") && Uri.parse(finalTarget).getPath().matches("/(data|data-saver)/.*"))
-                            report(finalTarget, success, bytes, System.currentTimeMillis() - start, cached);
                     }
                 }
             };
@@ -199,21 +184,6 @@ public final class MainActivity extends Activity {
         return connection;
     }
 
-    private void report(String target, boolean success, long bytes, long duration, boolean cached) {
-        if (reports.isShutdown()) return;
-        reports.execute(() -> {
-            try {
-                byte[] body = new JSONObject().put("url", target).put("success", success).put("bytes", bytes)
-                    .put("duration", duration).put("cached", cached).toString().getBytes(StandardCharsets.UTF_8);
-                HttpsURLConnection connection = connect("https://api.mangadex.network/report");
-                connection.setRequestMethod("POST"); connection.setDoOutput(true);
-                connection.setRequestProperty("Content-Type", "application/json");
-                try (var output = connection.getOutputStream()) { output.write(body); }
-                try { connection.getInputStream().close(); } finally { connection.disconnect(); }
-            } catch (Exception ignored) { /* Reporting must not interrupt reading. */ }
-        });
-    }
-
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
         if (request != FILE_REQUEST || fileResult == null) return;
@@ -230,6 +200,6 @@ public final class MainActivity extends Activity {
     @Override protected void onSaveInstanceState(Bundle state) { super.onSaveInstanceState(state); web.saveState(state); }
     @Override protected void onDestroy() {
         if (fileResult != null) fileResult.onReceiveValue(null);
-        web.destroy(); reports.shutdown(); super.onDestroy();
+        web.destroy(); super.onDestroy();
     }
 }

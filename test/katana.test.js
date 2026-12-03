@@ -68,7 +68,7 @@ test('manhwa and manhua automatically resolve a matching English source and open
    if(new URL(url).pathname==='/manga/example.42/c1')return new Response(manifest());
    throw Error('Unexpected source '+url);
   }});
-  const result=await reader.alternatives({...series,provider:'dex',type});
+  const result=await reader.alternatives({...series,provider:'kitsu',type});
   assert.equal(result.failed,0);assert.equal(result.choices.length,1);
   const current=await reader.chapter(result.choices[0].chapters[0].key);
   assert.equal(current.current.number,'1');assert.equal(current.next.number,'2');assert.equal(current.pages.length,2);
@@ -78,8 +78,8 @@ test('manhwa and manhua automatically resolve a matching English source and open
 
 test('combined reading catalogs merge exact editions and preserve alternative provider links',()=>{
  const original={...series,year:'2020'};
- const rows=mergeReadingResults([original,{...original,key:'dex:123',provider:'dex'}, {...original,key:'pill:42.example',provider:'pill',year:'1990'}, {...original,key:'dex:sequel',title:'Example 2'}]);
- assert.equal(rows.length,3);assert.equal(rows[0].alternativeSources[0].provider,'dex');
+ const rows=mergeReadingResults([original,{...original,key:'pill:123.example',provider:'pill'}, {...original,key:'pill:42.example',provider:'pill',year:'1990'}, {...original,key:'katana:sequel.43',title:'Example 2'}]);
+ assert.equal(rows.length,3);assert.equal(rows[0].alternativeSources[0].provider,'pill');
  assert.equal(original.alternativeSources,undefined);
 });
 

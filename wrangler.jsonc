@@ -1,8 +1,0 @@
-{
-  "name": "zukimanga-reader",
-  "main": "reader/gateway.mjs",
-  "compatibility_date": "2026-12-03",
-  "workers_dev": true,
-  "preview_urls": false,
-  "keep_vars": true
-}

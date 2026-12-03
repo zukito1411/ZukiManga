@@ -1,43 +1,29 @@
-# Optional browser reader hosting
+# Optional browser hosting
 
-The Android APK does not need a hosted ZukiManga server. Its UI and source adapters
-are bundled, and Android makes manga requests on the device. See [Android setup](android.md).
+The Android APK needs no ZukiManga server or hosting account. MangaKatana and
+MangaPill are accessed directly through the APK's fixed HTTPS adapter.
 
-The instructions below apply only if you also want MangaDex chapters in the
-browser version on GitHub Pages. Imported files and the independent comic sources
-do not require this gateway.
+The optional static website supports Kitsu title browsing, public-domain comics,
+Pepper&Carrot episodes and imported CBZ/ZIP/image files. Its manga site adapters
+require Android because browser cross-origin rules prevent arbitrary HTML fetches.
+The former MangaDex gateway and its configuration have been removed.
 
-GitHub Pages cannot run a Node.js server. You can deploy `reader/gateway.mjs` to
-your own Cloudflare account with `npx wrangler@4 deploy`, or run
-`scripts/reader-server.mjs` on your own Node.js 22+ server. Neither requires ChatGPT.
-For a server behind an HTTPS reverse proxy, set `READER_PUBLIC_URL` to its public
-HTTPS origin. `READER_HOST` defaults to `127.0.0.1` and `READER_PORT` to `5174`.
+## GitHub Pages
 
-Set the GitHub Actions repository variable `ZUKIMANGA_READER_URL` to the live
-origin, without `/api` or another path, then manually run **Publish optional
-ZukiManga website**. There is no ChatGPT Site fallback. Without a reader URL,
-the browser build supports the catalog, independent comic sources and imports.
+Run the manual **Publish optional ZukiManga website** workflow. Under repository
+**Settings → Pages**, set the deployment source to **GitHub Actions**. No reader
+URL or hosting credentials are needed.
 
-To check a configured service, run:
+## Local development
+
+Requires Node.js 22 or newer:
 
 ```sh
-ZUKIMANGA_READER_URL=https://reader.example.org npm run reader:check
-```
-
-For local browser development:
-
-```sh
-npm run reader:start
-# In another terminal:
-ZUKIMANGA_READER_URL=http://localhost:5174 npm run build
+npm run build
 npm run dev
 ```
 
-Both reader adapters allow `https://zukito1411.github.io` by default. Add frontend
-origins using `READER_ORIGINS`. Set `DEX_EXCLUDED_GROUPS` or
-`DEX_EXCLUDED_CHAPTERS` to comma-separated MangaDex IDs for removal requests.
-Provider availability and hosting usage limits still apply.
-
-References: [GitHub Pages](https://docs.github.com/en/pages/getting-started-with-github-pages/what-is-github-pages),
-[Cloudflare Workers](https://developers.cloudflare.com/workers/),
-[Render Node web services](https://render.com/docs/web-services).
+The site runs at `http://localhost:5173/`. Set `PORT` to change the port and
+`BASE_PATH=/ZukiManga/` to test the GitHub project path. The generated `dist/`
+folder can also be deployed to a static host. Online sources still require a
+connection; imported files remain on the current device.

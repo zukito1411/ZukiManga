@@ -11,12 +11,10 @@ public final class SourcePolicy {
             String host = uri.getHost();
             if (!"https".equals(uri.getScheme()) || host == null || uri.getRawUserInfo() != null ||
                 uri.getPort() != -1 || uri.getRawFragment() != null) return false;
-            return host.equals("api.mangadex.org") || host.equals("uploads.mangadex.org") ||
-                host.equals("mangapill.com") || host.equals("cdn.readdetectiveconan.com") ||
+            return host.equals("mangapill.com") || host.equals("cdn.readdetectiveconan.com") ||
                 host.equals("cdn.readkakegurui.com") || host.equals("weebcentral.com") || host.equals("temp.compsci88.com") ||
                 host.equals("mangakatana.com") || host.equals("i1.mangakatana.com") ||
-                host.equals("i2.mangakatana.com") || host.equals("i3.mangakatana.com") ||
-                (host.endsWith(".mangadex.network") && host.matches("[a-zA-Z0-9.-]+"));
+                host.equals("i2.mangakatana.com") || host.equals("i3.mangakatana.com");
         } catch (Exception ignored) { return false; }
     }
     public static String referer(String value) {
