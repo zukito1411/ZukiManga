@@ -1,4 +1,5 @@
 import { dexCatalog, dexItem, exactDexMatch, findDexItem } from './direct.js';
+import { extraSourcesEnabled, isExtraSource, sourceReader, webSources } from './sources.js';
 
 export const formats = {
   manga: 'Manga',
@@ -8,6 +9,7 @@ export const formats = {
 };
 
 export const providers = {
+  ...webSources,
   kitsu: { name: 'Kitsu', url: 'https://kitsu.app/' },
   dex: { name: 'MangaDex', url: 'https://mangadex.org/' },
   archive: { name: 'Internet Archive', url: 'https://archive.org/details/comics' },
@@ -128,17 +130,21 @@ export function mergeSeriesResults(primary, metadata) {
 }
 
 export async function searchSeries(options) {
+  const sources = ['dex', 'kitsu', ...(extraSourcesEnabled ? ['pill'] : [])];
   const responses = await Promise.allSettled([
-    catalog({ ...options, provider: 'dex' }), catalog({ ...options, provider: 'kitsu' }),
+    ...sources.map(provider => catalog({ ...options, provider })),
   ]);
   const results = responses.filter(row => row.status === 'fulfilled').map(row => row.value);
   if (!results.length) throw new Error('The title sources are temporarily unavailable.');
-  return { items: mergeSeriesResults(results[0].items, results[1]?.items ?? []),
+  const bySource = Object.fromEntries(responses.flatMap((row, i) => row.status === 'fulfilled' ? [[sources[i], row.value]] : []));
+  return { items: [...(bySource.pill?.items ?? []), ...mergeSeriesResults(bySource.dex?.items ?? [], bySource.kitsu?.items ?? [])],
     total: results.reduce((total, row) => total + row.total, 0),
-    hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached), federated: true };
+    hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached),
+    sources: Object.keys(bySource), failedSources: sources.filter((_, i) => responses[i].status === 'rejected'), federated: true };
 }
 
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
+  if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.search(provider, { type, query, page, sort });
   if (provider === 'dex') {
     try {
       const result = await dexCatalog({ type, query, page, size, sort });
@@ -190,6 +196,7 @@ async function archivePage(options) {
 export async function itemByKey(key) {
   const [provider, id] = String(key).split(':');
   if (!safeId.test(id ?? '')) return null;
+  if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.item(provider, id);
   if (provider === 'dex') {
     try {
       const item = await dexItem(id);

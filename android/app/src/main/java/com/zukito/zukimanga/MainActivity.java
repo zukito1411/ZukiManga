@@ -182,6 +182,8 @@ public final class MainActivity extends Activity {
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(20000);
         connection.setRequestProperty("User-Agent", AGENT);
+        String referer = SourcePolicy.referer(target);
+        if (referer != null) connection.setRequestProperty("Referer", referer);
         return connection;
     }
 

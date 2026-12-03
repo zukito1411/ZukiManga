@@ -12,6 +12,8 @@ await rm(dist, { force: true, recursive: true });
 await mkdir(dist, { recursive: true });
 await cp('public', dist, { recursive: true });
 await cp('src', resolve(dist, 'src'), { recursive: true });
+await mkdir(resolve(dist, 'reader'), { recursive: true });
+await cp('reader/web-sources.mjs', resolve(dist, 'reader/web-sources.mjs'));
 await cp('index.html', resolve(dist, 'index.html'));
 await writeFile(resolve(dist, 'data/reader-config.json'), JSON.stringify({ api: reader }) + '\n');
 const files = (await readdir(dist, { recursive: true, withFileTypes: true }))

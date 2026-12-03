@@ -9,6 +9,7 @@ await rm(resolve(assets, 'sw.js'));
 await cp('src', resolve(assets, 'src'), { recursive: true });
 await mkdir(resolve(assets, 'reader'), { recursive: true });
 await cp('reader/gateway.mjs', resolve(assets, 'reader/gateway.mjs'));
+await cp('reader/web-sources.mjs', resolve(assets, 'reader/web-sources.mjs'));
 const html = (await readFile('index.html', 'utf8')).replace('<head>', '<head>\n  <script>globalThis.ZukiMangaAndroid = true;</script>');
 await writeFile(resolve(assets, 'index.html'), html);
 await writeFile(resolve(assets, 'data/reader-config.json'), '{"api":""}\n');

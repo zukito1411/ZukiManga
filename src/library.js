@@ -8,11 +8,9 @@ function read() {
     return {
       saved: saved.saved && typeof saved.saved === 'object' ? saved.saved : {},
       progress: saved.progress && typeof saved.progress === 'object' ? saved.progress : {},
-      mode: saved.mode === 'scroll' ? 'scroll' : 'page',
-      direction: saved.direction === 'rtl' ? 'rtl' : 'ltr',
     };
   } catch {
-    return { saved: {}, progress: {}, mode: 'page', direction: 'ltr' };
+    return { saved: {}, progress: {} };
   }
 }
 

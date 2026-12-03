@@ -28,7 +28,8 @@ function volumeResets(chapters) {
 }
 
 export function englishChapters(chapters) {
-  chapters = chapters.filter(chapter => chapter.language === 'en' && chapter.id && Number.isInteger(chapter.pages) && chapter.pages > 0);
+  chapters = chapters.filter(chapter => chapter.language === 'en' && chapter.id &&
+    ((Number.isInteger(chapter.pages) && chapter.pages > 0) || (chapter.readable === true && chapter.pages === null)));
   const resets = volumeResets(chapters);
   const editions = new Map();
   for (const chapter of chapters) {
