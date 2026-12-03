@@ -1,8 +1,5 @@
-name: Build and deploy ZukiManga
+name: Publish optional ZukiManga website
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -21,9 +18,12 @@ jobs:
         with:
           node-version: 24
       - run: npm test
-      - run: npm run build
+      - name: Build optional browser app
+        run: npm run build
+        env:
+          ZUKIMANGA_READER_URL: ${{ vars.ZUKIMANGA_READER_URL }}
       - uses: actions/upload-pages-artifact@v3
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:
           path: dist
 

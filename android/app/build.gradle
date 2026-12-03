@@ -1,0 +1,29 @@
+plugins { id 'com.android.application' }
+
+android {
+    namespace 'com.zukito.zukimanga'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+    defaultConfig {
+        applicationId 'com.zukito.zukimanga'
+        minSdk 26
+        targetSdk 35
+        versionCode Integer.parseInt(providers.gradleProperty('buildNumber').getOrElse('1'))
+        versionName '1.0.' + versionCode
+    }
+    sourceSets.main.assets.srcDir '../../build/android-assets'
+    buildTypes {
+        release { debuggable false; minifyEnabled false }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+tasks.named('preBuild').configure {
+    doFirst {
+        if (!file('../../build/android-assets/index.html').exists())
+            throw new GradleException('Run npm run android:assets from the repository root before building Android.')
+    }
+}

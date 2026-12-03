@@ -1,4 +1,4 @@
-import { dexCatalog, dexItem, findDexItem } from './direct.js';
+import { dexCatalog, dexItem, exactDexMatch, findDexItem } from './direct.js';
 
 export const formats = {
   manga: 'Manga',
@@ -15,8 +15,8 @@ export const providers = {
   local: { name: 'On this device' },
 };
 
-export const archiveQuery = 'collection:comics AND mediatype:texts AND date:[1800 TO 1955] AND (licenseurl:*publicdomain* OR rights:"Public Domain")';
-export const archiveFields = ['identifier', 'title', 'creator', 'description', 'date', 'licenseurl', 'rights'];
+export const archiveQuery = 'collection:comics AND mediatype:texts AND date:[1800 TO 1955] AND language:(eng OR en OR English) AND (licenseurl:*publicdomain* OR rights:"Public Domain")';
+export const archiveFields = ['identifier', 'title', 'creator', 'description', 'date', 'language', 'licenseurl', 'rights'];
 
 const KITSU = 'https://kitsu.io/api/edge/manga';
 const ARCHIVE = 'https://archive.org';
@@ -39,7 +39,7 @@ export function kitsuItem(entry) {
   const a = entry?.attributes;
   const id = String(entry?.id ?? '');
   if (!a || !/^\d+$/.test(id) || a.nsfw || a.ageRating === 'R18' || !Object.hasOwn(formats, a.subtype) || a.subtype === 'comics') return null;
-  const title = field(a.canonicalTitle);
+  const title = field(a.titles?.en || a.titles?.en_us || a.canonicalTitle);
   if (!title) return null;
   return {
     key: 'kitsu:' + id,
@@ -61,12 +61,15 @@ export function archiveItem(entry) {
   const id = field(entry?.identifier);
   const title = field(entry?.title);
   const year = field(entry?.date).match(/^\d{4}/)?.[0] ?? '';
-  if (!safeId.test(id) || !title || !archiveLicense(entry) || Number(year) < 1800 || Number(year) > 1955) return null;
+  const languages = Array.isArray(entry?.language) ? entry.language : [entry?.language];
+  if (!safeId.test(id) || !title || !archiveLicense(entry) || Number(year) < 1800 || Number(year) > 1955 ||
+      !languages.length || !languages.every(language => /^(?:eng|english|en(?:[-_][a-z]{2})?)$/i.test(language ?? ''))) return null;
   return {
     key: 'archive:' + id,
     id,
     provider: 'archive',
     type: 'comics',
+    language: 'en',
     title,
     creator: field(entry.creator),
     description: field(entry.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
@@ -119,6 +122,21 @@ function cached(url) {
 }
 
 const snapshot = () => cached(new URL('../data/catalog.json', import.meta.url).href);
+
+export function mergeSeriesResults(primary, metadata) {
+  return [...primary, ...metadata.filter(item => !exactDexMatch(item, primary))];
+}
+
+export async function searchSeries(options) {
+  const responses = await Promise.allSettled([
+    catalog({ ...options, provider: 'dex' }), catalog({ ...options, provider: 'kitsu' }),
+  ]);
+  const results = responses.filter(row => row.status === 'fulfilled').map(row => row.value);
+  if (!results.length) throw new Error('The title sources are temporarily unavailable.');
+  return { items: mergeSeriesResults(results[0].items, results[1]?.items ?? []),
+    total: results.reduce((total, row) => total + row.total, 0),
+    hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached), federated: true };
+}
 
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
   if (provider === 'dex') {

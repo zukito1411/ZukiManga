@@ -1,0 +1,60 @@
+name: ZukiManga Android release
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: zukimanga-android-release
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.14.3'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android build tools
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
+      - name: Verify reader and release retention
+        run: npm test
+      - name: Build release APK
+        run: bash scripts/build-android.sh "$ZUKIMANGA_BUILD_NUMBER"
+        env:
+          ZUKIMANGA_BUILD_NUMBER: ${{ github.run_number }}
+      - name: Sign and publish release APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZUKIMANGA_BUILD_NUMBER: ${{ github.run_number }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_SIGNING_CERT_SHA256: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: bash scripts/publish-android.sh
+      - name: Keep the five newest published APK releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZUKIMANGA_BUILD_NUMBER: ${{ github.run_number }}
+        run: bash scripts/prune-android-releases.sh

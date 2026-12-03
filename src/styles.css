@@ -32,7 +32,7 @@ svg { flex: none; vertical-align: middle; }
 .sidebar { position: fixed; inset: 0 auto 0 0; width: var(--side); background: var(--sidebar); border-right: 1px solid var(--edge); display: flex; flex-direction: column; padding: 24px 16px 16px; z-index: 4; }
 .brand { display: inline-flex; align-items: center; gap: 11px; line-height: 1; font-size: 22px; font-weight: 800; letter-spacing: -.07em; }
 .sidebar > .brand { margin: 0 8px 34px; align-self: start; }
-.brand img { flex: none; background: black; border-radius: 11px; }
+.brand img { flex: none; background: linear-gradient(#f7fcff, #7bd5f0 55%, #09b6dd); border-radius: 11px; }
 .brand span span { color: var(--accent); }
 .nav-group { display: grid; gap: 5px; }
 .nav-label { margin: 30px 12px 9px; color: var(--muted); font-size: 11px; font-weight: 750; text-transform: uppercase; letter-spacing: .11em; }

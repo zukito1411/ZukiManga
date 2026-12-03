@@ -7,7 +7,11 @@
   "scripts": {
     "test": "node --test",
     "build": "node scripts/build.mjs",
+    "android:assets": "node scripts/android-assets.mjs",
     "dev": "node scripts/dev.mjs",
-    "catalog:refresh": "node scripts/refresh-catalog.mjs && node scripts/refresh-episodes.mjs"
+    "reader:start": "node scripts/reader-server.mjs",
+    "reader:check": "node scripts/check-reader.mjs",
+    "catalog:refresh": "node scripts/refresh-catalog.mjs && node scripts/refresh-episodes.mjs",
+    "chapters:audit": "node scripts/audit-chapters.mjs"
   }
 }

@@ -73,24 +73,29 @@ test('the chapter service finds titles, filters external releases and serves cre
   assert.equal(requests.filter(url => url.pathname.startsWith('/at-home/')).length, 1);
 });
 
-test('publisher-only English entries fall back to hosted chapters in other languages', async () => {
+test('English-only feeds never fall back to another language or accept a language override', async () => {
   const requests = [];
   const chapters = [external, translated(spanishId, 'es-la'), translated(frenchId, 'fr')];
   const gateway = createGateway({ fetcher: fakeUpstream(requests, undefined, chapters) });
   const route = 'series/' + titleId + '/chapters';
-  const feed = await (await gateway(get(route + '?lang=auto'))).json();
-  assert.equal(feed.language, 'all');
-  assert.deepEqual(feed.languages, ['es-la', 'fr']);
-  assert.deepEqual(feed.items.map(row => row.id), [spanishId, frenchId]);
-  const spanish = await (await gateway(get(route + '?lang=es-la'))).json();
-  assert.deepEqual(spanish.items.map(row => row.id), [spanishId]);
-  const explicitEnglish = await (await gateway(get(route + '?lang=en'))).json();
-  assert.deepEqual(explicitEnglish.items, []);
-  const legacy = await (await gateway(get(route))).json();
-  assert.deepEqual(legacy.items, []);
-  const translatedPage = await gateway(get('chapter/' + spanishId + '/page/0'));
-  assert.equal(translatedPage.status, 200);
-  await translatedPage.body.cancel();
+  for (const lang of ['', '?lang=auto', '?lang=all', '?lang=es-la', '?lang=en']) {
+    const feed = await (await gateway(get(route + lang))).json();
+    assert.equal(feed.language, 'en');
+    assert.deepEqual(feed.items, []);
+  }
+  assert.ok(requests.filter(url => url.pathname.endsWith('/feed')).every(url => url.searchParams.get('translatedLanguage[]') === 'en'));
+  assert.equal((await gateway(get('chapter/' + spanishId))).status, 404);
+  assert.equal((await gateway(get('chapter/' + spanishId + '/page/0'))).status, 404);
+  await gateway(get('catalog?languages=all'));
+  assert.equal(requests.find(url => url.pathname === '/manga').searchParams.get('availableTranslatedLanguage[]'), 'en');
+});
+
+test('the feed preserves releases across volumes and reports upstream pagination without discarding later pages', async () => {
+  const secondVolume = { ...chapter, id: externalId, attributes: { ...chapter.attributes, volume: '2' } };
+  const firstVolume = { ...chapter, attributes: { ...chapter.attributes, volume: '1' } };
+  const gateway = createGateway({ fetcher: fakeUpstream([], undefined, [firstVolume, secondVolume]) });
+  const feed = await (await gateway(get('series/' + titleId + '/chapters'))).json();
+  assert.deepEqual(feed.items.map(row => [row.id, row.volume]), [[chapterId, '1'], [externalId, '2']]);
 });
 
 test('title synopses omit external-link appendices from catalog data', () => {
@@ -120,4 +125,30 @@ test('metadata is matched by exact title or alias, format and edition', () => {
   assert.equal(exactDexMatch(source, [wrong, differentType]), undefined);
   assert.equal(exactDexMatch(source, [old, wrong, differentType, right]), right);
   assert.equal(exactDexMatch({ ...source, year: '' }, [old, right]), undefined);
+});
+
+test('chapter manifests use the complete image edition and reject missing page files', async () => {
+  const fetcher = fakeUpstream([]);
+  const gateway = createGateway({ fetcher: async input => {
+    if (new URL(input).pathname.startsWith('/at-home/')) {
+      return Response.json({ result: 'ok', baseUrl: 'https://uploads.mangadex.org',
+        chapter: { hash: imageHash, dataSaver: ['one.jpg'], data: ['one.jpg', 'two.jpg'] } });
+    }
+    return fetcher(input);
+  } });
+  assert.equal((await (await gateway(get('chapter/' + chapterId))).json()).pages, 2);
+  const incomplete = createGateway({ fetcher: async input => {
+    if (new URL(input).pathname.startsWith('/at-home/')) {
+      return Response.json({ result: 'ok', baseUrl: 'https://uploads.mangadex.org', chapter: { hash: imageHash, data: ['one.jpg'] } });
+    }
+    return fetcher(input);
+  } });
+  assert.equal((await incomplete(get('chapter/' + chapterId))).status, 404);
+});
+
+test('chapter lists exceeding the upstream limit report truncation rather than completeness', async () => {
+  const fetcher = fakeUpstream([]);
+  const gateway = createGateway({ fetcher: async input => new URL(input).pathname.endsWith('/feed')
+    ? Response.json({ result: 'ok', data: [], total: 10001 }) : fetcher(input) });
+  assert.equal((await gateway(get('series/' + titleId + '/chapters?page=100'))).status, 502);
 });

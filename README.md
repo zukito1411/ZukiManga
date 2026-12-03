@@ -4,14 +4,16 @@
 
 [Open ZukiManga](https://zukito1411.github.io/ZukiManga/) · [Build and deployment](https://github.com/zukito1411/ZukiManga/actions/workflows/deploy-pages.yml)
 
-ZukiManga is an installable reader and catalog for Android and desktop browsers. Discover manga, manhwa, manhua, and public-domain comics. Save titles, resume reading, or import your own files.
+ZukiManga is an Android manga reader with a browser version. The APK bundles the UI and fetches chapters on the device, without a hosted ZukiManga reader service or ChatGPT subscription. See [Android builds, signing and release retention](docs/android.md). Discover manga, manhwa, manhua, and public-domain comics. Save titles, resume reading, or import your own files.
 
 ## Reading and browsing
 
 - Browse each format separately. Search across series and comics, change the sort order, and page through the results.
-- Open MangaDex-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. MangaDex shows English first when it has hosted chapters and offers a language selector for other editions.
+- Open MangaDex-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. Hosted chapters are English only. The language selector and automatic fallback to other translations are removed.
 - Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
 - Choose paged or vertical scroll mode, switch between left-to-right and right-to-left controls, or jump to a page. In paged mode, use the arrow keys or swipe.
+- Chapter lists fetch every available English source page before display. Chapters use numeric order, including decimal numbers and volume resets, and duplicate releases are merged across pages. Missing volume labels do not move later chapters ahead of earlier ones.
+- Title search checks both MangaDex and Kitsu. Metadata-only entries remain searchable, with official English edition links when the source supplies them. Source numbering gaps and known missing endings are shown rather than described as a complete edition.
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources
@@ -19,8 +21,8 @@ ZukiManga is an installable reader and catalog for Android and desktop browsers.
 | Source | Used for |
 | --- | --- |
 | [Kitsu](https://kitsu.app/) | Live manga, manhwa, and manhua catalog, titles, covers, and descriptions |
-| [MangaDex](https://mangadex.org/) | Live title search, hosted chapters in available languages, and translator credits |
-| [Internet Archive](https://archive.org/details/comics) | Live comic listings marked public domain and available scans |
+| [MangaDex](https://mangadex.org/) | Live title search, hosted chapters in English, and translator credits |
+| [Internet Archive](https://archive.org/details/comics) | English comic listings marked public domain and available scans |
 | [Pepper&Carrot](https://www.peppercarrot.com/) | English webcomic episodes by David Revoy and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Your files | Offline CBZ, ZIP, JPEG, PNG, WebP, GIF, and AVIF reading |
 
@@ -39,15 +41,20 @@ Requires Node.js 22 or newer. No packages are required.
     npm test
     npm run build
     npm run dev
+    npm run chapters:audit -- chapter-audit.json
 
 The local site defaults to http://localhost:5173/. Set BASE_PATH=/ZukiManga/ to test the GitHub project path and PORT to change the port.
 
-The MangaDex API requires a server-side reader service for third-party web apps. The Worker entrypoint is reader/gateway.mjs. GitHub Pages reads its public URL from public/data/reader-config.json. For local development, run node scripts/reader-server.mjs and build with ZUKIMANGA_READER_URL=http://localhost:5174. Run the app on localhost:5173 to use the default local origin.
+Only the browser version requires a server-side reader service for MangaDex. The Android APK uses its native network adapter instead. GitHub Pages hosts the app; your own Cloudflare Worker or Node.js server hosts `reader/gateway.mjs`. No ChatGPT subscription is required for either. See [optional browser hosting](docs/hosting.md) for deployment and local development. The APK requires neither a reader URL nor hosting credentials.
 
 Requests from scanlation groups to remove their own chapters can be handled by setting DEX_EXCLUDED_GROUPS or DEX_EXCLUDED_CHAPTERS on the Worker to comma-separated MangaDex IDs. The chapter reader shows MangaDex and available group credits.
 
 Run npm run catalog:refresh to refresh the bundled Kitsu, MangaDex, Internet Archive, and Pepper&Carrot metadata before committing. The release build uses the checked-in snapshot, so a provider outage does not block deployment.
 
-Every push to main runs the tests, builds a versioned PWA cache, and deploys to GitHub Pages. Pull requests build without publishing. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** to enable deployment.
+The chapter audit checks every bundled MangaDex title through the configured reader service and writes an optional JSON coverage report. It reports English availability, numbering gaps, and failed or truncated indexes. It does not establish that every published chapter exists, that every image is online, or that all titles on the internet are indexed. It is a manual network check and does not run in deployment CI.
 
-The icon extends the ZukiCalc cube with an open-book badge. The Discover illustration is original manga-inspired artwork generated for ZukiManga.
+For the optional browser version, deploy the reader separately and set the ZUKIMANGA_READER_URL repository variable before manually publishing GitHub Pages. The Android release workflow does not need that URL or any hosting account. The browser also enforces English on chapter lists and saved chapter links.
+
+Every push to main builds and publishes a signed Android release APK, retaining the five newest published APK releases. The GitHub Pages workflow is manual and builds the optional browser version. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** to enable deployment.
+
+The icon extends the ZukiCalc cube with an open-book badge on a white-to-sky-blue gradient. See [branding provenance](docs/branding.md). The Discover illustration is original manga-inspired artwork generated for ZukiManga.

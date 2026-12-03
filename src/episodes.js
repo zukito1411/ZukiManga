@@ -33,7 +33,8 @@ export function episodes() {
   promise ??= fetch(index).then(response => {
     if (!response.ok) throw new Error('Could not load the episode index.');
     return response.json();
-  }).then(rows => rows.map(episodeItem).filter(Boolean))
+  }).then(rows => [...new Map(rows.map(episodeItem).filter(Boolean).map(row => [row.key, row])).values()]
+    .sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true })))
     .catch(error => { promise = null; throw error; });
   return promise;
 }

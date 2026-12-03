@@ -1,0 +1,94 @@
+const natural = new Intl.Collator('en', { numeric: true, sensitivity: 'base' });
+
+function numberKey(value) {
+  const text = String(value ?? '').trim();
+  return /^\d+(?:\.\d+)?$/.test(text) ? String(Number(text)) : text.toLowerCase();
+}
+
+export function chapterIdentity(chapter) {
+  const number = numberKey(chapter.number);
+  return number ? numberKey(chapter.volume) + ':' + number : 'id:' + chapter.id;
+}
+
+export function compareChapters(a, b) {
+  const compare = (x, y) => /^\d+(?:\.\d+)?$/.test(x ?? '') && /^\d+(?:\.\d+)?$/.test(y ?? '')
+    ? Number(x) - Number(y) : natural.compare(x ?? '', y ?? '');
+  return compare(a.volume, b.volume) || compare(a.number, b.number) || natural.compare(a.id, b.id);
+}
+
+function volumeResets(chapters) {
+  const numbers = new Map();
+  for (const chapter of chapters) {
+    if (!chapter.number || chapter.volume == null || chapter.volume === '') continue;
+    const key = numberKey(chapter.number);
+    if (!numbers.has(key)) numbers.set(key, new Set());
+    numbers.get(key).add(numberKey(chapter.volume));
+  }
+  return [...numbers.values()].some(volumes => volumes.size > 1);
+}
+
+export function englishChapters(chapters) {
+  chapters = chapters.filter(chapter => chapter.language === 'en' && chapter.id && Number.isInteger(chapter.pages) && chapter.pages > 0);
+  const resets = volumeResets(chapters);
+  const editions = new Map();
+  for (const chapter of chapters) {
+    const key = !resets && chapter.number != null && chapter.number !== '' ? numberKey(chapter.number) : chapterIdentity(chapter);
+    const previous = editions.get(key);
+    if (!previous || String(chapter.updatedAt ?? '') > String(previous.updatedAt ?? '')) editions.set(key, chapter);
+  }
+  return [...editions.values()].sort((a, b) => resets ? compareChapters(a, b) : compareChapters({ ...a, volume: '' }, { ...b, volume: '' }));
+}
+
+export function chapterCoverage(chapters, expectedLastChapter) {
+  const resets = volumeResets(chapters);
+  const volumes = new Map();
+  for (const chapter of chapters) {
+    const number = Number(chapter.number);
+    if (!/^\d+(?:\.\d+)?$/.test(chapter.number ?? '') || !Number.isInteger(number)) continue;
+    const volume = resets ? String(chapter.volume ?? '') : '';
+    if (!volumes.has(volume)) volumes.set(volume, new Set());
+    volumes.get(volume).add(number);
+  }
+  const gaps = [];
+  let previousLast = 0;
+  for (const [volume, values] of [...volumes].sort(([a], [b]) => natural.compare(a, b))) {
+    const numbers = [...values].sort((a, b) => a - b);
+    if (numbers[0] > previousLast + 1) gaps.push({ volume, from: previousLast + 1, to: numbers[0] - 1 });
+    for (let i = 1; i < numbers.length; i++) {
+      if (numbers[i] - numbers[i - 1] > 1) gaps.push({ volume, from: numbers[i - 1] + 1, to: numbers[i] - 1 });
+    }
+    previousLast = numbers.at(-1);
+  }
+  const numbered = chapters.filter(row => /^\d+(?:\.\d+)?$/.test(row.number ?? ''));
+  const lastAvailable = numbered.length ? Number(numbered.at(-1).number) : null;
+  const expected = Number(expectedLastChapter);
+  return { available: chapters.length, gaps, lastAvailable,
+    expectedLast: expectedLastChapter != null && expectedLastChapter !== '' && Number.isFinite(expected) ? expected : null };
+}
+
+export async function loadEnglishChapters(fetchPage, { maxPages = 100 } = {}) {
+  const chapters = [];
+  const seenPages = new Set();
+  for (let page = 1; page <= maxPages; page++) {
+    const feed = await fetchPage(page);
+    if (!feed || !Array.isArray(feed.items) || typeof feed.hasNext !== 'boolean') {
+      throw new Error('The source did not return a complete English chapter list.');
+    }
+    const fingerprint = feed.items.map(row => row.id).join(',');
+    if (feed.items.length && seenPages.has(fingerprint)) throw new Error('The source repeated a chapter page. Try again.');
+    if (feed.items.length) seenPages.add(fingerprint);
+    chapters.push(...feed.items);
+    if (!feed.hasNext) return englishChapters(chapters);
+  }
+  throw new Error('The source chapter limit was reached. The chapter list could not be fully loaded.');
+}
+
+export function nextEnglishChapter(chapters, current) {
+  const identity = chapterIdentity(current);
+  let index = chapters.findIndex(row => row.id === current.id || chapterIdentity(row) === identity);
+  if (index < 0 && current.number != null) {
+    const matches = chapters.filter(row => numberKey(row.number) === numberKey(current.number));
+    if (matches.length === 1) index = chapters.indexOf(matches[0]);
+  }
+  return index >= 0 ? chapters[index + 1] : undefined;
+}

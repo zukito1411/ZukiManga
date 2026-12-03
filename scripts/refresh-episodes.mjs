@@ -9,7 +9,8 @@ if (!response.ok) throw new Error('Pepper&Carrot catalog returned ' + response.s
 const rows = (await response.json())
   .filter(entry => entry.translated_languages?.includes('en'))
   .map(({ name, total_pages }) => ({ name, total_pages }))
-  .filter(episodeItem);
+  .filter(episodeItem)
+  .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
 if (!rows.length) throw new Error('Pepper&Carrot English catalog is empty.');
 await writeFile(new URL('../public/data/peppercarrot.json', import.meta.url), JSON.stringify(rows) + '\n');
 console.log('Pepper&Carrot:', rows.length, 'English episodes.');

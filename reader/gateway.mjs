@@ -22,6 +22,13 @@ function normalizeTitle(map) {
   return map?.en ?? Object.values(map ?? {})[0] ?? '';
 }
 
+function safeEnglishLink(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch { return ''; }
+}
+
 function formatOf(language) {
   return Object.keys(TYPES).find(type => TYPES[type].includes(language));
 }
@@ -29,7 +36,7 @@ function formatOf(language) {
 function seriesItem(entry) {
   const a = entry?.attributes;
   const type = formatOf(a?.originalLanguage);
-  const title = normalizeTitle(a?.title);
+  const title = a?.title?.en || a?.altTitles?.find(row => row.en)?.en || normalizeTitle(a?.title);
   if (!UUID.test(entry?.id) || !type || !title || !RATINGS.includes(a.contentRating)) return null;
   const coverName = entry.relationships?.find(row => row.type === 'cover_art')?.attributes?.fileName;
   return {
@@ -39,7 +46,9 @@ function seriesItem(entry) {
     type,
     title,
     aliases: (a.altTitles ?? []).slice(0, 30).flatMap(Object.values),
-    description: normalizeTitle(a.description),
+    description: a.description?.en ?? '',
+    lastChapter: a.lastChapter ?? null,
+    links: a.links?.engtl && safeEnglishLink(a.links.engtl) ? [{ name: 'Official English edition', url: safeEnglishLink(a.links.engtl) }] : [],
     languages: (a.availableTranslatedLanguages ?? []).filter(language => LANGUAGE.test(language)),
     year: a.year ? String(a.year) : '',
     status: a.status,
@@ -60,13 +69,13 @@ export function imageNode(value) {
   } catch { return ''; }
 }
 
-function readManifest(raw) {
+function readManifest(raw, expectedPages) {
   const base = imageNode(raw?.baseUrl);
   const chapter = raw?.chapter;
   if (!base || !/^[a-f0-9]{16,64}$/i.test(chapter?.hash ?? '')) return null;
   const variants = [['data-saver', chapter.dataSaver], ['data', chapter.data]];
   for (const [mode, files] of variants) {
-    if (Array.isArray(files) && files.length > 0 && files.length <= 1200 &&
+    if (Array.isArray(files) && files.length === expectedPages && files.length > 0 && files.length <= 1200 &&
         files.every(file => /^[a-z0-9_.-]+\.(?:jpe?g|png|webp|gif|avif)$/i.test(file))) {
       return { base, hash: chapter.hash, mode, files };
     }
@@ -89,6 +98,7 @@ export function createGateway({
   origins = ['https://zukito1411.github.io'],
   excludedGroups = [],
   excludedChapters = [],
+  resourceUrl,
 } = {}) {
   const cache = new Map();
   const denyGroups = new Set(excludedGroups);
@@ -134,7 +144,7 @@ export function createGateway({
   function chapterItem(entry) {
     const a = entry?.attributes;
     if (!UUID.test(entry?.id) || denyChapters.has(entry.id) ||
-      a?.externalUrl || !LANGUAGE.test(a?.translatedLanguage ?? '') || !Number.isInteger(a.pages) ||
+      a?.externalUrl || a?.translatedLanguage !== 'en' || !Number.isInteger(a.pages) ||
       a.pages < 1 || a.pages > 1200) return null;
     const groups = (entry.relationships ?? []).filter(row => row.type === 'scanlation_group');
     if (groups.some(group => denyGroups.has(group.id))) return null;
@@ -142,7 +152,7 @@ export function createGateway({
     if (!UUID.test(seriesId)) return null;
     const title = ['Chapter ' + (a.chapter || '—'), a.title].filter(Boolean).join(' · ');
     return { id: entry.id, seriesId, title, number: a.chapter, volume: a.volume, language: a.translatedLanguage,
-      pages: a.pages, groups: groups.filter(row => UUID.test(row.id)).map(row => ({
+      pages: a.pages, updatedAt: a.updatedAt ?? '', groups: groups.filter(row => UUID.test(row.id)).map(row => ({
         id: row.id, name: row.attributes?.name || 'Scanlation group',
       })) };
   }
@@ -159,8 +169,8 @@ export function createGateway({
     return includeSeries ? { ...chapter, series } : chapter;
   }
 
-  async function chapterPages(id) {
-    return readManifest(await upstream('/at-home/server/' + id + '?forcePort443=true', 90_000));
+  async function chapterPages(id, expectedPages) {
+    return readManifest(await upstream('/at-home/server/' + id + '?forcePort443=true', 90_000), expectedPages);
   }
 
   async function search(url) {
@@ -170,7 +180,7 @@ export function createGateway({
     const limit = integerParam(url.searchParams.get('limit'), SEARCH_SIZE, 1, SEARCH_SIZE);
     const offset = (page - 1) * limit;
     const params = paramsFor({ limit, offset, 'includes[]': 'cover_art', hasAvailableChapters: 'true' });
-    if (url.searchParams.get('languages') !== 'all') params.set('availableTranslatedLanguage[]', 'en');
+    params.set('availableTranslatedLanguage[]', 'en');
     const languages = Object.hasOwn(TYPES, type) ? TYPES[type] : Object.values(TYPES).flat();
     for (const language of languages) {
       params.append('originalLanguage[]', language);
@@ -181,46 +191,32 @@ export function createGateway({
     else if (sort === 'recent') params.set('order[latestUploadedChapter]', 'desc');
     else if (!query) params.set('order[followedCount]', 'desc');
     const result = await upstream('/manga?' + params);
-    return { items: (result?.data ?? []).map(seriesItem).filter(Boolean),
+    return { items: (result?.data ?? []).map(seriesItem).filter(item => item && (!item.languages.length || item.languages.includes('en'))),
       total: result?.total ?? 0, hasNext: offset + limit < Math.min(result?.total ?? 0, 10000) };
-  }
-
-  async function feedPage(id, page, language) {
-    const offset = (page - 1) * FEED_SIZE;
-    const params = paramsFor({ limit: FEED_SIZE, offset,
-      'includes[]': 'scanlation_group', 'order[volume]': 'asc', 'order[chapter]': 'asc',
-      includeExternalUrl: '0' });
-    if (language !== 'all') params.set('translatedLanguage[]', language);
-    const result = await upstream('/manga/' + id + '/feed?' + params);
-    const seen = new Set();
-    const items = (result?.data ?? []).map(chapterItem).filter(chapter => {
-      if (!chapter) return false;
-      const key = chapter.number == null ? chapter.id : chapter.language + ':' + chapter.number;
-      if (seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-    return { items, page, language, hasNext: offset + FEED_SIZE < Math.min(result?.total ?? 0, 10000) };
   }
 
   async function feed(id, url) {
     const series = await getSeries(id);
     if (!series) return null;
     const page = pageNumber(url.searchParams.get('page'), 100);
-    const language = url.searchParams.get('lang');
-    const selected = language === 'all' || LANGUAGE.test(language ?? '') ? language : 'en';
-    let result = await feedPage(id, page, selected);
-    if (language === 'auto' && page === 1 && !result.items.length && !result.hasNext) {
-      result = await feedPage(id, page, 'all');
+    const offset = (page - 1) * FEED_SIZE;
+    const params = paramsFor({ limit: FEED_SIZE, offset,
+      'includes[]': 'scanlation_group', 'order[volume]': 'asc', 'order[chapter]': 'asc',
+      'order[createdAt]': 'asc', 'translatedLanguage[]': 'en',
+      includeExternalUrl: '0', includeFutureUpdates: '0', includeEmptyPages: '0', includeUnavailable: '0' });
+    const result = await upstream('/manga/' + id + '/feed?' + params);
+    const total = result?.total ?? 0;
+    if (offset + FEED_SIZE >= 10000 && total > 10000) {
+      throw new GatewayError(502, 'The source chapter limit was reached. The chapter list could not be fully loaded.');
     }
-    const loaded = result.items.map(row => row.language);
-    const complete = result.language === 'all' && page === 1 && !result.hasNext;
-    const languages = [...new Set(complete ? loaded : [...loaded, ...series.languages])];
-    return { ...result, languages };
+    return { items: (result?.data ?? []).map(chapterItem).filter(Boolean),
+      page, language: 'en', languages: ['en'], total,
+      hasNext: offset + FEED_SIZE < total };
   }
 
-  async function readPage(id, index, ctx) {
-    const manifest = await chapterPages(id);
+  async function readPage(chapter, index, ctx) {
+    const id = chapter.id;
+    const manifest = await chapterPages(id, chapter.pages);
     const file = manifest?.files[index];
     if (!file) return null;
     const target = manifest.base + '/' + manifest.mode + '/' + manifest.hash + '/' + file;
@@ -257,7 +253,7 @@ export function createGateway({
   }
 
   function publicSeries(item, origin) {
-    const cover = item.cover && origin + '/api/cover/' + item.id + '/' + item.cover.split('/').at(-1);
+    const cover = item.cover && (resourceUrl ? resourceUrl(item.cover) : origin + '/api/cover/' + item.id + '/' + item.cover.split('/').at(-1));
     return { ...item, cover };
   }
 
@@ -289,11 +285,12 @@ export function createGateway({
         data = await feed(id, url);
       } else if (kind === 'chapter' && operation === undefined) {
         const chapter = await getChapter(id);
-        const manifest = chapter && await chapterPages(id);
-        data = manifest && { ...chapter, series: publicSeries(chapter.series, url.origin), pages: manifest.files.length };
+        const manifest = chapter && await chapterPages(id, chapter.pages);
+        data = manifest && { ...chapter, series: publicSeries(chapter.series, url.origin), pages: manifest.files.length,
+          ...(resourceUrl ? { images: manifest.files.map(file => resourceUrl(manifest.base + '/' + manifest.mode + '/' + manifest.hash + '/' + file)) } : {}) };
       } else if (kind === 'chapter' && operation === 'page' && /^\d{1,4}$/.test(index)) {
         const chapter = await getChapter(id, false);
-        if (chapter) binary = await readPage(id, Number(index), ctx);
+        if (chapter) binary = await readPage(chapter, Number(index), ctx);
       } else if (kind === 'cover' && /^[a-z0-9._-]{1,100}\.256\.jpg$/i.test(operation ?? '') && index === undefined) {
         binary = await cover(id, operation);
       }

@@ -32,8 +32,11 @@ test('archive searches keep their public-domain filter and quote title terms', (
   assert.equal(url.searchParams.get('page'), '3');
   assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example' }), null);
   assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Not public domain' }), null);
-  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '1941' }).key, 'archive:a-comic');
-  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '2019' }), null);
+  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '1941', language: 'eng' }).key, 'archive:a-comic');
+  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '2019', language: 'eng' }), null);
+  assert.match(url.searchParams.get('q'), /language:\(eng OR en OR English\)/);
+  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '1941', language: 'fre' }), null);
+  assert.equal(archiveItem({ identifier: 'a-comic', title: 'Example', rights: 'Public domain', date: '1941' }), null);
 });
 
 test('the Archive reader uses the public scan file count and leaves restricted items alone', async t => {
@@ -42,7 +45,7 @@ test('the Archive reader uses the public scan file count and leaves restricted i
     return Response.json({
       server: 'ia601603.us.archive.org',
       dir: '/14/items/' + url.split('/').at(-1),
-      metadata: { title: 'Example comic', date: '1941', rights: 'Public domain', 'access-restricted-item': restricted ? 'true' : undefined },
+      metadata: { title: 'Example comic', date: '1941', rights: 'Public domain', language: 'eng', 'access-restricted-item': restricted ? 'true' : undefined },
       files: [{ format: 'Single Page Processed JP2 ZIP', filecount: '3' }],
     });
   });

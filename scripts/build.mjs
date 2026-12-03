@@ -1,16 +1,19 @@
 import { createHash } from 'node:crypto';
 import { cp, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
+import { readerOrigin } from '../src/reader-config.js';
 
+const configured = JSON.parse(await readFile('public/data/reader-config.json', 'utf8')).api;
+const reader = readerOrigin(process.env.ZUKIMANGA_READER_URL ?? configured, {
+  required: process.env.ZUKIMANGA_REQUIRE_READER === '1',
+});
 const dist = resolve('dist');
 await rm(dist, { force: true, recursive: true });
 await mkdir(dist, { recursive: true });
 await cp('public', dist, { recursive: true });
 await cp('src', resolve(dist, 'src'), { recursive: true });
 await cp('index.html', resolve(dist, 'index.html'));
-if (process.env.ZUKIMANGA_READER_URL) {
-  await writeFile(resolve(dist, 'data/reader-config.json'), JSON.stringify({ api: process.env.ZUKIMANGA_READER_URL }) + '\n');
-}
+await writeFile(resolve(dist, 'data/reader-config.json'), JSON.stringify({ api: reader }) + '\n');
 const files = (await readdir(dist, { recursive: true, withFileTypes: true }))
   .filter(entry => entry.isFile() && entry.name !== 'sw.js')
   .map(entry => './' + resolve(entry.parentPath, entry.name).slice(dist.length + 1).replaceAll('\\', '/')).sort();

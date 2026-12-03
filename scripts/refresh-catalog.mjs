@@ -19,7 +19,7 @@ function titleFrom(map) {
 
 function dexItem(entry, type) {
   const a = entry.attributes;
-  const title = titleFrom(a.title);
+  const title = a.title?.en || a.altTitles?.find(row => row.en)?.en || titleFrom(a.title);
   if (!title) return null;
   const links = Object.entries({ 'Official English edition': a.links?.engtl, 'Original publisher': a.links?.raw })
     .map(([name, url]) => ({ name, url: httpsUrl(url) })).filter(link => link.url);
@@ -27,7 +27,8 @@ function dexItem(entry, type) {
     key: 'dex:' + entry.id, id: entry.id, type, provider: 'dex', title,
     aliases: a.altTitles.slice(0, 12).flatMap(Object.values),
     description: (a.description.en ?? '').slice(0, 1400),
-    year: String(a.year ?? ''), status: a.status,
+    year: String(a.year ?? ''), status: a.status, lastChapter: a.lastChapter ?? null,
+    languages: a.availableTranslatedLanguages?.filter(code => code === 'en') ?? [],
     url: 'https://mangadex.org/title/' + entry.id, links,
   };
 }
