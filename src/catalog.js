@@ -1,3 +1,4 @@
+import { descriptionText, plainText } from './html-text.js';
 import { automaticSources, extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
 export const formats = {
@@ -39,7 +40,7 @@ export function kitsuItem(entry) {
   const a = entry?.attributes;
   const id = String(entry?.id ?? '');
   if (!a || !/^\d+$/.test(id) || a.nsfw || a.ageRating === 'R18' || !Object.hasOwn(formats, a.subtype) || a.subtype === 'comics') return null;
-  const title = field(a.titles?.en || a.titles?.en_us || a.canonicalTitle);
+  const title = plainText(field(a.titles?.en || a.titles?.en_us || a.canonicalTitle));
   if (!title) return null;
   return {
     key: 'kitsu:' + id,
@@ -47,9 +48,9 @@ export function kitsuItem(entry) {
     provider: 'kitsu',
     type: a.subtype,
     title,
-    aliases: [...Object.values(a.titles ?? {}), ...(a.abbreviatedTitles ?? [])].filter(Boolean),
+    aliases: [...Object.values(a.titles ?? {}), ...(a.abbreviatedTitles ?? [])].map(plainText).filter(Boolean),
     cover: httpsUrl(a.posterImage?.medium ?? a.posterImage?.original),
-    description: field(a.synopsis || a.description),
+    description: descriptionText(field(a.synopsis || a.description)),
     year: field(a.startDate).slice(0, 4),
     count: Number.isInteger(a.chapterCount) && a.chapterCount > 0 ? a.chapterCount : null,
     status: field(a.status),
@@ -59,7 +60,7 @@ export function kitsuItem(entry) {
 
 export function archiveItem(entry) {
   const id = field(entry?.identifier);
-  const title = field(entry?.title);
+  const title = plainText(field(entry?.title));
   const year = field(entry?.date).match(/^\d{4}/)?.[0] ?? '';
   const languages = Array.isArray(entry?.language) ? entry.language : [entry?.language];
   if (!safeId.test(id) || !title || !archiveLicense(entry) || Number(year) < 1800 || Number(year) > 1955 ||
@@ -71,8 +72,8 @@ export function archiveItem(entry) {
     type: 'comics',
     language: 'en',
     title,
-    creator: field(entry.creator),
-    description: field(entry.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    creator: plainText(field(entry.creator)),
+    description: descriptionText(field(entry.description)),
     year,
     cover: ARCHIVE + '/services/img/' + encodeURIComponent(id),
     url: ARCHIVE + '/details/' + encodeURIComponent(id),
@@ -92,7 +93,7 @@ export function matchText(item, query) {
 }
 
 export function seriesSummary(value) {
-  return String(value ?? '').split(/^[ \t]*(?:\*\*)?(?:external )?links:?(?:\*\*)?:?[ \t]*$/im)[0]
+  return descriptionText(value).split(/^[ \t]*(?:\*\*)?(?:external )?links:?(?:\*\*)?:?[ \t]*$/im)[0]
     .replace(/(?:\s*---\s*)$/, '').replace(/\[([^\]]+)\]\(https?:\/\/[^)\n]+\)/g, '$1').trim();
 }
 

@@ -31,6 +31,8 @@ Source formats were checked against the public sites and these maintained source
 
 The JavaScript adapters are implemented in this repository. No third-party extension APK is downloaded or executed. Scraped scripts and HTML are never inserted into the application document. Only fixed HTTPS source and image hosts are accepted by Android, redirects are checked, and TLS validation stays enabled. Requests are cached and source HTML requests are spaced at least two seconds apart per host.
 
+Descriptions pass through shared text normalization: named and numeric HTML entities are decoded, markup and hidden script/style content are removed, and paragraph breaks remain readable. The title-details display also normalizes older saved descriptions. App text stays escaped when rendered. A [2026-12-03 metadata audit](https://github.com/zukito1411/ZukiManga/actions/runs/47061729380) found tags or encoded characters in 9 of 12 sampled MangaPill descriptions; three sampled MangaKatana descriptions were clean. The [repeat audit with normalization](https://github.com/zukito1411/ZukiManga/actions/runs/47062340280) found no remaining tags or encoded characters in the same 15 descriptions. This is a sample, not a catalog-wide guarantee.
+
 The 2026-12-03 public-source audit loaded these full MangaKatana indexes:
 
 | Format | Title | Chapter entries | Source ending | Numbering gaps |

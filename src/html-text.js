@@ -1,0 +1,77 @@
+// Standard HTML named character references, shared by native source parsing and display.
+const entities = {
+  "AElig": "Æ", "Aacute": "Á", "Acirc": "Â", "Agrave": "À", "Alpha": "Α", "Aring": "Å",
+  "Atilde": "Ã", "Auml": "Ä", "Beta": "Β", "Ccedil": "Ç", "Chi": "Χ", "Dagger": "‡",
+  "Delta": "Δ", "ETH": "Ð", "Eacute": "É", "Ecirc": "Ê", "Egrave": "È", "Epsilon": "Ε",
+  "Eta": "Η", "Euml": "Ë", "Gamma": "Γ", "Iacute": "Í", "Icirc": "Î", "Igrave": "Ì",
+  "Iota": "Ι", "Iuml": "Ï", "Kappa": "Κ", "Lambda": "Λ", "Mu": "Μ", "Ntilde": "Ñ",
+  "Nu": "Ν", "OElig": "Œ", "Oacute": "Ó", "Ocirc": "Ô", "Ograve": "Ò", "Omega": "Ω",
+  "Omicron": "Ο", "Oslash": "Ø", "Otilde": "Õ", "Ouml": "Ö", "Phi": "Φ", "Pi": "Π",
+  "Prime": "″", "Psi": "Ψ", "Rho": "Ρ", "Scaron": "Š", "Sigma": "Σ", "THORN": "Þ",
+  "Tau": "Τ", "Theta": "Θ", "Uacute": "Ú", "Ucirc": "Û", "Ugrave": "Ù", "Upsilon": "Υ",
+  "Uuml": "Ü", "Xi": "Ξ", "Yacute": "Ý", "Yuml": "Ÿ", "Zeta": "Ζ", "aacute": "á",
+  "acirc": "â", "acute": "´", "aelig": "æ", "agrave": "à", "alefsym": "ℵ", "alpha": "α",
+  "amp": "&", "and": "∧", "ang": "∠", "apos": "'", "aring": "å", "asymp": "≈",
+  "atilde": "ã", "auml": "ä", "bdquo": "„", "beta": "β", "brvbar": "¦", "bull": "•",
+  "cap": "∩", "ccedil": "ç", "cedil": "¸", "cent": "¢", "chi": "χ", "circ": "ˆ",
+  "clubs": "♣", "cong": "≅", "copy": "©", "crarr": "↵", "cup": "∪", "curren": "¤",
+  "dArr": "⇓", "dagger": "†", "darr": "↓", "deg": "°", "delta": "δ", "diams": "♦",
+  "divide": "÷", "eacute": "é", "ecirc": "ê", "egrave": "è", "empty": "∅", "emsp": " ",
+  "ensp": " ", "epsilon": "ε", "equiv": "≡", "eta": "η", "eth": "ð", "euml": "ë",
+  "euro": "€", "exist": "∃", "fnof": "ƒ", "forall": "∀", "frac12": "½", "frac14": "¼",
+  "frac34": "¾", "frasl": "⁄", "gamma": "γ", "ge": "≥", "gt": ">", "hArr": "⇔",
+  "harr": "↔", "hearts": "♥", "hellip": "…", "iacute": "í", "icirc": "î", "iexcl": "¡",
+  "igrave": "ì", "image": "ℑ", "infin": "∞", "int": "∫", "iota": "ι", "iquest": "¿",
+  "isin": "∈", "iuml": "ï", "kappa": "κ", "lArr": "⇐", "lambda": "λ", "lang": "〈",
+  "laquo": "«", "larr": "←", "lceil": "⌈", "ldquo": "“", "le": "≤", "lfloor": "⌊",
+  "lowast": "∗", "loz": "◊", "lrm": "‎", "lsaquo": "‹", "lsquo": "‘", "lt": "<",
+  "macr": "¯", "mdash": "—", "micro": "µ", "middot": "·", "minus": "−", "mu": "μ",
+  "nabla": "∇", "nbsp": " ", "ndash": "–", "ne": "≠", "ni": "∋", "not": "¬",
+  "notin": "∉", "nsub": "⊄", "ntilde": "ñ", "nu": "ν", "oacute": "ó", "ocirc": "ô",
+  "oelig": "œ", "ograve": "ò", "oline": "‾", "omega": "ω", "omicron": "ο", "oplus": "⊕",
+  "or": "∨", "ordf": "ª", "ordm": "º", "oslash": "ø", "otilde": "õ", "otimes": "⊗",
+  "ouml": "ö", "para": "¶", "part": "∂", "permil": "‰", "perp": "⊥", "phi": "φ",
+  "pi": "π", "piv": "ϖ", "plusmn": "±", "pound": "£", "prime": "′", "prod": "∏",
+  "prop": "∝", "psi": "ψ", "quot": "\"", "rArr": "⇒", "radic": "√", "rang": "〉",
+  "raquo": "»", "rarr": "→", "rceil": "⌉", "rdquo": "”", "real": "ℜ", "reg": "®",
+  "rfloor": "⌋", "rho": "ρ", "rlm": "‏", "rsaquo": "›", "rsquo": "’", "sbquo": "‚",
+  "scaron": "š", "sdot": "⋅", "sect": "§", "shy": "­", "sigma": "σ", "sigmaf": "ς",
+  "sim": "∼", "spades": "♠", "sub": "⊂", "sube": "⊆", "sum": "∑", "sup": "⊃",
+  "sup1": "¹", "sup2": "²", "sup3": "³", "supe": "⊇", "szlig": "ß", "tau": "τ",
+  "there4": "∴", "theta": "θ", "thetasym": "ϑ", "thinsp": " ", "thorn": "þ", "tilde": "˜",
+  "times": "×", "trade": "™", "uArr": "⇑", "uacute": "ú", "uarr": "↑", "ucirc": "û",
+  "ugrave": "ù", "uml": "¨", "upsih": "ϒ", "upsilon": "υ", "uuml": "ü", "weierp": "℘",
+  "xi": "ξ", "yacute": "ý", "yen": "¥", "yuml": "ÿ", "zeta": "ζ", "zwj": "‍",
+  "zwnj": "‌",
+};
+
+export function decodeHtml(value) {
+  return String(value ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z][a-z0-9]+);/gi, (all, key) => {
+    if (key[0] !== '#') return Object.hasOwn(entities, key) ? entities[key]
+      : Object.hasOwn(entities, key.toLowerCase()) ? entities[key.toLowerCase()] : all;
+    const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+    return code > 0 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff) ? String.fromCodePoint(code) : '\ufffd';
+  });
+}
+
+// Decode before removing tags so encoded markup cannot emerge in the visible text.
+// This only returns strings; provider documents are never attached to the app DOM.
+function textFromHtml(value) {
+  let text = String(value ?? '').replace(/\r\n?/g, '\n');
+  for (let depth = 0; depth < 5; depth++) {
+    const decoded = decodeHtml(text);
+    if (decoded === text) break;
+    text = decoded;
+  }
+  return text.replace(/<!--[\s\S]*?(?:-->|$)|<(script|style|template|iframe|object)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi, '')
+    .replace(/<![^>]*>|<\/?([a-z][\w:-]*)\b(?:"[^"]*"|'[^']*'|[^'">])*>/gi,
+      (_, tag = '') => /^(?:br|hr|p|div|section|article|blockquote|h[1-6]|li|ul|ol|dl|dt|dd|tr|table|header|footer)$/i.test(tag) ? '\n' : '');
+}
+
+export function plainText(value) {
+  return textFromHtml(value).replace(/\s+/g, ' ').trim();
+}
+
+export function descriptionText(value) {
+  return textFromHtml(value).replace(/[^\S\n]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+}

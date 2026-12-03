@@ -1,4 +1,6 @@
 import { chapterCoverage, englishChapters } from '../src/chapters.js';
+import { decodeHtml, descriptionText, plainText } from '../src/html-text.js';
+export { decodeHtml, plainText } from '../src/html-text.js';
 
 export const webSources = {
   katana: { name: 'MangaKatana', url: 'https://mangakatana.com', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
@@ -8,14 +10,7 @@ export const webSources = {
 export const automaticSources = type => Object.keys(webSources).filter(id => webSources[id].automatic && (!type || webSources[id].formats.includes(type)));
 const imageHosts = new Set(['mangapill.com', 'cdn.readdetectiveconan.com', 'cdn.readkakegurui.com',
   'weebcentral.com', 'temp.compsci88.com', 'mangakatana.com', 'i1.mangakatana.com', 'i2.mangakatana.com', 'i3.mangakatana.com']);
-const entities = { amp: '&', quot: '"', apos: "'", lt: '<', gt: '>', nbsp: ' ', ndash: '–', mdash: '—', rsquo: '’', lsquo: '‘', hellip: '…' };
-export const decodeHtml = value => String(value ?? '').replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, (all, key) => {
-  if (key[0] !== '#') return entities[key.toLowerCase()] ?? all;
-  const code = key[1].toLowerCase() === 'x' ? parseInt(key.slice(2), 16) : Number(key.slice(1));
-  return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : '';
-});
 const inert = html => String(html).replace(/<!--[^]*?-->|<(script|style)\b[^>]*>[^]*?<\/\1\s*>/gi, '');
-export const plainText = html => decodeHtml(inert(html).replace(/<[^>]*>/g, ' ')).replace(/\s+/g, ' ').trim();
 function attrs(fragment) {
   return Object.fromEntries([...fragment.matchAll(/([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/g)]
     .map(([, key, a, b, c]) => [key.toLowerCase(), decodeHtml(a ?? b ?? c)]));
@@ -104,7 +99,8 @@ function all(node, test) {
 }
 const find = (node, test) => all(node, test)[0];
 const hasClass = (node, name) => (node.attrs.class ?? '').split(/\s+/).includes(name);
-const nodeText = node => node ? plainText(node.children.map(child => typeof child === 'string' ? child : nodeText(child)).join(' ')) : '';
+const nodeMarkup = node => node ? '<' + (node.tag || 'div') + '>' + node.children.map(child => typeof child === 'string' ? child : nodeMarkup(child)).join('') + '</' + (node.tag || 'div') + '>' : '';
+const nodeText = node => plainText(nodeMarkup(node));
 const katanaGenres = document => all(find(document, node => hasClass(node, 'genres')), node => node.tag === 'a').map(nodeText);
 const supportedKatana = genres => !genres.some(genre => /^(adult|erotica|hentai)$/i.test(genre));
 
@@ -121,7 +117,7 @@ function parseKatanaSeries(id, html) {
   return { id, key: 'katana:' + id, provider: 'katana', type: kind(genres.join(' ')), title,
     aliases: nodeText(find(document, node => hasClass(node, 'alt_name'))).split(/\s*[;,]\s*/).filter(Boolean),
     year: '', cover: sourceImage(cover?.attrs.src, 'katana'),
-    description: nodeText(find(document, node => hasClass(node, 'summary'))),
+    description: descriptionText(nodeMarkup(find(document, node => hasClass(node, 'summary')))),
     creator: all(document, node => hasClass(node, 'author')).map(nodeText).join(', '),
     status: nodeText(find(document, node => hasClass(node, 'status') && hasClass(node, 'value'))),
     lastChapter: ending ? nodeText(ending).match(/chapter\s*(\d+(?:\.\d+)?)/i)?.[1] : null,
@@ -179,7 +175,7 @@ export function parseSourceSearch(provider, html, { page = 1, type } = {}) {
     const id = idFromUrl(provider, anchor.href);
     if (!id) continue;
     const picture = images(anchor.body)[0];
-    const title = plainText(anchor.body.match(/<div\b[^>]*font-black[^>]*>([^]*?)<\/div>/i)?.[1] || '') || anchor.text || picture?.alt || '';
+    const title = plainText(anchor.body.match(/<div\b[^>]*font-black[^>]*>([^]*?)<\/div>/i)?.[1] || '') || anchor.text || plainText(picture?.alt) || '';
     if (!title || /^(?:read|read now|show details)$/i.test(title)) continue;
     const cover = sourceImage(picture?.['data-src'] || picture?.srcset?.split(/\s|,/)[0] || picture?.src, provider);
     const previous = found.get(id);
@@ -209,7 +205,7 @@ export function parseSourceSeries(provider, id, html) {
   const picture = images(html).find(row => (row.alt || '').toLowerCase().includes(title.toLowerCase())) || images(html).find(row => sourceImage(row['data-src'] || row.srcset?.split(/\s|,/)[0] || row.src, provider));
   return { id, key: provider + ':' + id, provider, type: kind(typeText), title, aliases, year,
     cover: sourceImage(meta(html, 'og:image') || picture?.['data-src'] || picture?.srcset?.split(/\s|,/)[0] || picture?.src, provider),
-    description: meta(html, 'description') || meta(html, 'og:description'),
+    description: descriptionText(meta(html, 'description') || meta(html, 'og:description')),
     status: text.match(/Status\s*:?\s*(Ongoing|Complete|Completed|Publishing|Finished|Hiatus|Canceled)/i)?.[1] ?? '',
     url: webSources[provider].url + sourcePath(provider, id), language: 'en' };
 }
