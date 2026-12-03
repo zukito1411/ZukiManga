@@ -1,3 +1,5 @@
+import { dexCatalog, dexItem, findDexItem } from './direct.js';
+
 export const formats = {
   manga: 'Manga',
   manhwa: 'Manhwa',
@@ -114,7 +116,13 @@ function cached(url) {
 const snapshot = () => cached(new URL('../data/catalog.json', import.meta.url).href);
 
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
-  if (provider === 'dex') return indexPage((await snapshot()).dex, { type, query, page, size, sort });
+  if (provider === 'dex') {
+    try {
+      const result = await dexCatalog({ type, query, page, size, sort });
+      if (result) return result;
+    } catch { /* Show the bundled index during service outages. */ }
+    return { ...indexPage((await snapshot()).dex, { type, query, page, size, sort }), cached: true };
+  }
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
     return provider === 'kitsu'
@@ -159,7 +167,13 @@ async function archivePage(options) {
 export async function itemByKey(key) {
   const [provider, id] = String(key).split(':');
   if (!safeId.test(id ?? '')) return null;
-  if (provider === 'dex') return (await snapshot()).dex.find(item => item.key === key) ?? null;
+  if (provider === 'dex') {
+    try {
+      const item = await dexItem(id);
+      if (item) return item;
+    } catch { /* Bookmarked metadata remains available offline. */ }
+    return (await snapshot()).dex.find(item => item.key === key) ?? null;
+  }
   try {
     if (provider === 'kitsu' && /^\d+$/.test(id)) return kitsuItem((await cached(KITSU + '/' + id)).data);
     if (provider === 'archive') {
@@ -172,12 +186,10 @@ export async function itemByKey(key) {
   return null;
 }
 
-export async function sourceLinks(item) {
-  if (item.provider !== 'kitsu') return [];
-  const titles = [item.title, ...(item.aliases ?? [])].map(title => title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
-  const match = (await snapshot()).dex.find(entry =>
-    entry.type === item.type && [entry.title, ...entry.aliases].some(title => titles.includes(title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))));
-  return match ? [{ name: 'MangaDex', url: match.url }, ...(match.links ?? [])] : [];
+export async function readableSeries(item) {
+  if (item.provider === 'dex') return item;
+  if (item.provider !== 'kitsu') return null;
+  return findDexItem(item, (await snapshot()).dex);
 }
 
 export async function archivePages(item) {

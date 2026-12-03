@@ -8,6 +8,9 @@ await mkdir(dist, { recursive: true });
 await cp('public', dist, { recursive: true });
 await cp('src', resolve(dist, 'src'), { recursive: true });
 await cp('index.html', resolve(dist, 'index.html'));
+if (process.env.ZUKIMANGA_READER_URL) {
+  await writeFile(resolve(dist, 'data/reader-config.json'), JSON.stringify({ api: process.env.ZUKIMANGA_READER_URL }) + '\n');
+}
 const files = (await readdir(dist, { recursive: true, withFileTypes: true }))
   .filter(entry => entry.isFile() && entry.name !== 'sw.js')
   .map(entry => './' + resolve(entry.parentPath, entry.name).slice(dist.length + 1).replaceAll('\\', '/')).sort();
