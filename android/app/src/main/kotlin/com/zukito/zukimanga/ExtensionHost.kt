@@ -1,5 +1,6 @@
 package com.zukito.zukimanga
 
+import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
@@ -34,10 +35,13 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private data class Snapshot(val manga: SManga, val chapters: List<SChapter>, val expires: Long)
 
     init {
-        val network = networkOverride ?: NetworkHelper(context, { SourcePolicy.allows(it) }, refererFor = { SourcePolicy.referer(it) })
+        val application = context.applicationContext as Application
+        val network = networkOverride ?: NetworkHelper(application, { SourcePolicy.allows(it) }, refererFor = { SourcePolicy.referer(it) })
         Injekt.importModule(object : InjektModule {
             override fun InjektRegistrar.registerInjectables() {
-                addSingleton<Context>(context.applicationContext)
+                // Keiyoushi resolves Application when it opens source preferences.
+                addSingleton<Application>(application)
+                addSingleton<Context>(application)
                 addSingleton(network)
                 addSingleton(Json { ignoreUnknownKeys = true; explicitNulls = false })
             }
