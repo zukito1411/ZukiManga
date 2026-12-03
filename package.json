@@ -3,7 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "test": "node --test",
     "build": "node scripts/build.mjs",
@@ -12,6 +14,7 @@
     "reader:start": "node scripts/reader-server.mjs",
     "reader:check": "node scripts/check-reader.mjs",
     "catalog:refresh": "node scripts/refresh-catalog.mjs && node scripts/refresh-episodes.mjs",
-    "chapters:audit": "node scripts/audit-chapters.mjs"
+    "chapters:audit": "node scripts/audit-chapters.mjs",
+    "providers:audit": "node scripts/audit-providers.mjs"
   }
 }

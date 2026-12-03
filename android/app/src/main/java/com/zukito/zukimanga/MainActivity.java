@@ -58,6 +58,12 @@ public final class MainActivity extends Activity {
         settings.setAllowFileAccess(false);
         settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        settings.setUseWideViewPort(true);
+        settings.setLoadWithOverviewMode(false);
+        settings.setSupportZoom(true);
+        settings.setBuiltInZoomControls(true);
+        settings.setDisplayZoomControls(false);
+        settings.setTextZoom(100);
         settings.setSupportMultipleWindows(false);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
         web.setBackgroundColor(Color.rgb(16, 15, 23));
@@ -138,6 +144,12 @@ public final class MainActivity extends Activity {
             if (status >= 300 && status < 400) { connection.disconnect(); return error(502, "Too many redirects"); }
             String contentType = connection.getContentType();
             String mime = contentType == null ? "application/octet-stream" : contentType.split(";")[0];
+            if ("application/octet-stream".equals(mime) && Uri.parse(target).getHost().matches("i[123]\\.mangakatana\\.com")) {
+                String path = Uri.parse(target).getPath().toLowerCase(java.util.Locale.ROOT);
+                if (path.endsWith(".jpg") || path.endsWith(".jpeg")) mime = "image/jpeg";
+                else if (path.endsWith(".png")) mime = "image/png";
+                else if (path.endsWith(".webp")) mime = "image/webp";
+            }
             Map<String, String> headers = new HashMap<>();
             headers.put("Cache-Control", "no-store");
             headers.put("X-Content-Type-Options", "nosniff");

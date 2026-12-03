@@ -4,15 +4,20 @@ The Android APK reads sources directly through its native HTTPS adapter. It bund
 
 ## English sources
 
+Android Discover, Browse and Search default to **All English reading sources**. Only sources that support the selected format are queried automatically. Exact title/alias and format matches are grouped, with separate links for other editions or providers. Publication years must agree when both sources provide them. Kitsu metadata is available explicitly through its title-index option; saved MangaDex metadata is marked as availability unchecked when the live source is unavailable.
+
+- **MangaKatana** supplies English manga, manhwa and manhua. Format-specific directory filters and title search are supported. The parser reads the complete title chapter table, excludes unrelated recommendations, and uses stable chapter URL numbers when a label is misspelled. Every listed chapter remains in numeric order, including decimals. Chapter scripts are parsed only for their literal image array; they are never executed. Tokenized chapter links are cached briefly and can be refreshed after an image failure.
 - **MangaDex** supplies English chapter releases with translator credits. Every feed page is fetched before ordering and displaying the chapter index. Some titles have no hosted English release or have gaps.
 - **MangaPill** supplies English manga titles, full chapter indexes and image manifests. Android search includes MangaPill. If the selected manga lacks chapters or has numbering gaps, the app searches for an exact title/alias, format and available publication-year match. It loads the matching index and prefers the source with fewer reported gaps. MangaPill states that it has removed manhwa; it cannot provide universal manga/manhwa/manhua coverage.
 - **Weeb Central** is an optional source selected in the Catalog menu. It has a separate full-chapter-list endpoint; the preview on its title page is never treated as the full list. Its site returned HTTP 403 browser-verification pages during the live audit. The adapter reports that failure and is excluded from automatic search/fallback. Its parsing is fixture-tested; live reading is not verified.
-- **Kitsu** is a metadata index. A listed title is not proof of available English chapters. Exact-edition MangaDex matching and the MangaPill fallback can provide reading material when it exists.
+- **Kitsu** is a metadata index. A listed title is not proof of available English chapters. Exact-edition MangaDex matching and format-compatible provider fallbacks can provide reading material when it exists.
 - **Pepper&Carrot** and **Internet Archive public-domain scans** remain available alongside imported CBZ/ZIP/image chapters.
+
+If a chapter image fails, **Try another English source** searches the other supported providers for the same edition and chapter number. Volume/season ambiguity is rejected. The entire chapter is reopened from the selected provider; page positions from different scans are not stitched. A nonconsecutive next entry is labeled **Next listed** and offers a search for the first missing chapter.
 
 Source choices keep their editions separate. The app does not combine chapter numbering or pages from unrelated sequels, color editions, formats or publication years. Numeric and decimal chapter sorting, season/volume resets and duplicate handling apply to each source's full index. Ambiguous title matches require choosing a source explicitly.
 
-A full source index means all listed chapter links were loaded. It does not establish that every published English chapter exists, that the source has the latest chapter, or that every remote image is online. The page manifest is checked when a chapter opens; missing image links or an unexpected source response are errors. Individual images can still disappear and have a Retry action. Numbering gaps and known missing endings remain visible.
+A full source index means all listed chapter links were loaded. It does not establish that every published English chapter exists, that the source has the latest chapter, or that every remote image is online. Chapter counts are not assumed to be the final chapter number, because prologues, decimals and extras can change the count. An explicit source ending is used when available. The page manifest is checked when a chapter opens; missing image links or an unexpected source response are errors. Individual images can still disappear and have a Retry action. Numbering gaps and known missing endings remain visible.
 
 The app never turns source errors into claims of complete coverage. There is no reliable way to guarantee every title and every English chapter: translations may not exist, publishers may restrict editions, and third-party sites can change or remove material. Official English publisher links and imports remain available where applicable.
 
@@ -20,12 +25,31 @@ The app never turns source errors into claims of complete coverage. There is no 
 
 Source formats were checked against the public sites and these maintained source implementations:
 
+- [MangaKatana](https://mangakatana.com/) and [maintained source protocol reference](https://github.com/keiyoushi/extensions-source/blob/main/src/en/mangakatana/src/eu/kanade/tachiyomi/extension/en/mangakatana/MangaKatana.kt)
 - [MangaPill](https://mangapill.com/) and [sample title](https://mangapill.com/manga/6037/gachiakuta)
 - [MangaPill source protocol reference](https://github.com/keiyoushi/extensions-source/blob/main/src/en/mangapill/src/eu/kanade/tachiyomi/extension/en/mangapill/MangaPill.kt)
 - [Weeb Central](https://weebcentral.com/) and [source protocol reference](https://github.com/keiyoushi/extensions-source/blob/main/src/en/weebcentral/src/eu/kanade/tachiyomi/extension/en/weebcentral/WeebCentral.kt)
 
 The JavaScript adapters are implemented in this repository. No third-party extension APK is downloaded or executed. Scraped scripts and HTML are never inserted into the application document. Only fixed HTTPS source and image hosts are accepted by Android, redirects are checked, and TLS validation stays enabled. Requests are cached and source HTML requests are spaced at least two seconds apart per host.
 
-The 2026-12-03 public-source audit loaded a MangaPill sample with 181 chapter entries (including decimals) and a first chapter manifest with 71 image links. This is sample evidence, not an audit of every title or every page image. Local source networking has a certificate trust problem; Android live source access depends on a network/device that trusts the source's TLS certificate.
+The 2026-12-03 public-source audit loaded these full MangaKatana indexes:
+
+| Format | Title | Chapter entries | Source ending | Numbering gaps |
+| --- | --- | ---: | ---: | --- |
+| Manga | Naruto | 700 | 700 | None |
+| Manhwa | Solo Leveling | 202, including prologue/extra | 200 | None |
+| Manhua | Martial Peak | 3847, including extra | 3846 | None |
+
+The first, middle and final chapter manifests for each sample loaded completely. Nine sampled image requests returned actual JPEG bytes. This checks representative material; it does not verify every image in these catalogs or every internet title. The earlier MangaPill sample had 181 chapter entries and 71 first-chapter image links.
+
+Comix and Atsumaru's maintained adapters were researched, but their catalog/API endpoints returned HTTP 403 verification pages in the live audit. They were not added as working automatic providers. Weeb Central stays optional for the same reason. No third-party hosted scraper/proxy was introduced.
+
+Local source networking has a certificate trust problem. Live audits ran on GitHub's network with normal TLS validation. Android reading still needs a network/device that trusts the source certificate; no trust-all client or bundled unknown certificate was added.
+
+## Reading size
+
+The reader always scrolls vertically, starts at fit width and keeps each image's natural proportions. The **+**, **−** and percentage/reset controls select 100–200% reading width. Magnification stays inside a horizontally pannable viewport, so it does not shrink the whole app to fit oversized images. The setting and current page are retained. Native Android pinch zoom is also enabled, without overlay zoom buttons.
 
 The static browser build keeps its existing optional MangaDex gateway and public-domain/import readers. These added site adapters are enabled only inside Android because ordinary websites cannot fetch arbitrary source HTML across origins. They do not reintroduce a hosted reader requirement into the APK.
+
+Run `npm run providers:audit -- provider-audit.json` for a manual live check of the three representative titles, full indexes and sampled first/middle/final chapter images. It uses direct source requests and reports failures rather than substituting fixture data. It does not run during release builds.

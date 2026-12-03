@@ -9,11 +9,11 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 ## Reading and browsing
 
 - Browse each format separately. Search across series and comics, change the sort order, and page through the results.
-- Open MangaDex-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. Hosted chapters are English only. The language selector and automatic fallback to other translations are removed.
+- Open English source-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. Hosted chapters are English only. The language selector and automatic fallback to other translations are removed.
 - Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
-- Read every chapter in continuous vertical scroll. Pages keep their natural proportions, progress follows the visible page, and saved positions resume in scroll mode. The last page links to the next verified chapter.
+- Read every chapter in continuous vertical scroll. Pages keep their natural proportions, progress follows the visible page, and saved positions resume in scroll mode. Pages start at fit width; reading-size buttons enlarge them up to 200%, with native pinch zoom also available. The last page links to the next listed chapter; numbering gaps are explicit and offer another-source lookup.
 - Chapter lists fetch every available English source page before display. Chapters use numeric order, including decimal numbers and volume resets, and duplicate releases are merged across pages. Missing volume labels do not move later chapters ahead of earlier ones.
-- Android title search checks MangaPill, MangaDex and Kitsu. MangaPill also provides an automatic exact-edition fallback for manga with missing chapters or source numbering gaps. Weeb Central is an optional source; browser verification can prevent access. See [reading sources and coverage](docs/sources.md). Metadata-only entries remain searchable, with official English edition links when the source supplies them. Source numbering gaps and known missing endings are shown rather than described as a complete edition.
+- Android defaults to combined English reading providers: MangaKatana for manga, manhwa and manhua, MangaPill for manga, and MangaDex. Exact editions are grouped with source choices. Missing chapters can be checked against other providers. Kitsu remains an optional title index. See [reading sources and coverage](docs/sources.md).
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources
@@ -21,6 +21,7 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 | Source | Used for |
 | --- | --- |
 | [Kitsu](https://kitsu.app/) | Live manga, manhwa, and manhua catalog, titles, covers, and descriptions |
+| [MangaKatana](https://mangakatana.com/) | Android English manga, manhwa and manhua catalogs, complete source indexes and page manifests |
 | [MangaPill](https://mangapill.com/) | Android English manga search, full chapter indexes and page images |
 | [Weeb Central](https://weebcentral.com/) | Optional Android English reading source; source verification may block requests |
 | [MangaDex](https://mangadex.org/) | Live title search, hosted chapters in English, and translator credits |

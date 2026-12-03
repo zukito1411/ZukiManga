@@ -148,10 +148,11 @@ body.reading .sidebar, body.reading .topbar, body.reading .mobile-nav { display:
 body.reading .shell { margin: 0; }
 body.reading .main { padding: 0; max-width: none; }
 body.reading .main > .empty, body.reading .main > .loading { margin: 20px auto; width: min(94vw, 650px); }
-.reader-toolbar { display: flex; align-items: center; gap: 12px; justify-content: space-between; min-height: 57px; padding: 7px max(13px, env(safe-area-inset-right)) 7px max(13px, env(safe-area-inset-left)); position: sticky; top: 0; background: #14131cf7; border-bottom: 1px solid var(--edge); z-index: 3; }
+.reader-toolbar { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; justify-content: space-between; min-height: 57px; padding: 7px max(13px, env(safe-area-inset-right)) 7px max(13px, env(safe-area-inset-left)); position: sticky; top: 0; background: #14131cf7; border-bottom: 1px solid var(--edge); z-index: 3; }
 .reader-toolbar h1 { flex: 1; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.reading-pages { margin: 0 auto; max-width: 980px; padding: 10px 5px 75px; }
-.reading-page { scroll-margin-top: 60px; text-align: center; }
+.reader-viewport { width: 100%; overflow-x: auto; overscroll-behavior-x: contain; }
+.reading-pages { width: calc(100% * var(--reading-zoom, 1)); max-width: calc(1000px * var(--reading-zoom, 1)); margin: 0 auto; padding: 0 0 24px; }
+.reading-page { scroll-margin-top: var(--reader-toolbar-height, 60px); text-align: center; }
 .reading-page img { display: block; width: auto; height: auto; margin: 0 auto; background: #18171d; object-fit: contain; }
 .scroll-pages .reading-page img { width: 100%; height: auto; aspect-ratio: auto 2 / 3; }
 .reading-page figcaption { padding: 24px; color: var(--muted); }
@@ -244,3 +245,11 @@ dialog p { color: var(--muted); line-height: 1.55; margin-bottom: 10px; }
 .reader-progress { color: var(--muted); font-size: 12px; white-space: nowrap; }
 
 .source-status { color: var(--muted); font-size: 13px; line-height: 1.6; }
+
+.reader-zoom { display: flex; align-items: center; justify-content: center; gap: 5px; }
+.reader-zoom .icon-button { width: 34px; min-height: 32px; font-size: 20px; }
+#zoom-level { min-width: 52px; border: 0; background: transparent; font-size: 12px; padding: 7px 4px; }
+@media (max-width: 650px) {
+  .reader-toolbar { grid-template-columns: auto minmax(0, 1fr) auto; padding-block: 5px; gap: 3px 8px; }
+  .reader-zoom { grid-column: 1 / -1; }
+}

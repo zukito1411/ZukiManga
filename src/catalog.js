@@ -1,5 +1,5 @@
 import { dexCatalog, dexItem, exactDexMatch, findDexItem } from './direct.js';
-import { extraSourcesEnabled, isExtraSource, sourceReader, webSources } from './sources.js';
+import { automaticSources, extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
 export const formats = {
   manga: 'Manga',
@@ -130,27 +130,42 @@ export function mergeSeriesResults(primary, metadata) {
 }
 
 export async function searchSeries(options) {
-  const sources = ['dex', 'kitsu', ...(extraSourcesEnabled ? ['pill'] : [])];
+  const sources = [...(extraSourcesEnabled ? automaticSources(options.type) : []), 'dex'];
   const responses = await Promise.allSettled([
     ...sources.map(provider => catalog({ ...options, provider })),
   ]);
   const results = responses.filter(row => row.status === 'fulfilled').map(row => row.value);
   if (!results.length) throw new Error('The title sources are temporarily unavailable.');
   const bySource = Object.fromEntries(responses.flatMap((row, i) => row.status === 'fulfilled' ? [[sources[i], row.value]] : []));
-  return { items: [...(bySource.pill?.items ?? []), ...mergeSeriesResults(bySource.dex?.items ?? [], bySource.kitsu?.items ?? [])],
+  return { items: mergeReadingResults(sources.flatMap(id => bySource[id]?.items ?? [])),
     total: results.reduce((total, row) => total + row.total, 0),
-    hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached),
+    hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached), estimated: results.some(row => row.estimated),
     sources: Object.keys(bySource), failedSources: sources.filter((_, i) => responses[i].status === 'rejected'), federated: true };
 }
 
+export function mergeReadingResults(items) {
+  const merged = [];
+  for (const item of items) {
+    const matches = merged.filter(candidate => sameEdition(item, candidate));
+    if (matches.length === 1) {
+      const existing = matches[0];
+      const alternatives = existing.alternativeSources ??= [];
+      if (item.key !== existing.key && !alternatives.some(row => row.key === item.key)) alternatives.push(item);
+    } else merged.push({ ...item, alternativeSources: [...(item.alternativeSources ?? [])] });
+  }
+  return merged;
+}
+
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
+  if (provider === 'all' && extraSourcesEnabled) return searchSeries({ type, query, page, size, sort });
   if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.search(provider, { type, query, page, sort });
   if (provider === 'dex') {
     try {
       const result = await dexCatalog({ type, query, page, size, sort });
       if (result) return result;
     } catch { /* Show the bundled index during service outages. */ }
-    return { ...indexPage((await snapshot()).dex, { type, query, page, size, sort }), cached: true };
+    const saved = indexPage((await snapshot()).dex, { type, query, page, size, sort });
+    return { ...saved, items: saved.items.map(item => ({ ...item, chapterAvailability: 'unverified' })), cached: true };
   }
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
@@ -218,8 +233,9 @@ export async function itemByKey(key) {
 
 export async function readableSeries(item) {
   if (item.provider === 'dex') return item;
-  if (item.provider !== 'kitsu') return null;
-  return findDexItem(item, (await snapshot()).dex);
+  if (item.provider !== 'kitsu' && !isExtraSource(item.provider)) return null;
+  const match = await findDexItem({ ...item, provider: 'kitsu' }, (await snapshot()).dex);
+  return match && sameEdition(item, match) ? match : null;
 }
 
 export async function archivePages(item) {

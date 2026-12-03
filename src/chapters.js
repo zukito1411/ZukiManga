@@ -93,3 +93,20 @@ export function nextEnglishChapter(chapters, current) {
   }
   return index >= 0 ? chapters[index + 1] : undefined;
 }
+
+export function matchingEnglishChapter(chapters, current) {
+  const number = numberKey(current.number);
+  if (!/^\d+(?:\.\d+)?$/.test(number)) return undefined;
+  const matches = chapters.filter(row => row.language === 'en' && numberKey(row.number) === number);
+  const volume = numberKey(current.volume);
+  if (matches.length === 1) return !volume || !numberKey(matches[0].volume) || numberKey(matches[0].volume) === volume ? matches[0] : undefined;
+  const sameVolume = volume ? matches.filter(row => numberKey(row.volume) === volume) : [];
+  return sameVolume.length === 1 ? sameVolume[0] : undefined;
+}
+
+export function nextChapterGap(current, next) {
+  if (!/^\d+(?:\.\d+)?$/.test(current?.number ?? '') || !/^\d+(?:\.\d+)?$/.test(next?.number ?? '')) return null;
+  if (current.volume && next.volume && numberKey(current.volume) !== numberKey(next.volume)) return null;
+  const from = Math.floor(Number(current.number)) + 1, to = Math.ceil(Number(next.number)) - 1;
+  return to >= from ? { from, to } : null;
+}
