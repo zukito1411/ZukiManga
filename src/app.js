@@ -338,7 +338,7 @@ async function detail(ticket) {
   main.innerHTML = `<div role="status" class="loading">Loading title…</div>`;
   let page = view.feedPage;
   let item = await routeItem(view.key);
-  if (item && isExtraSource(item.provider) && extraSourcesEnabled) item = { ...item, ...await sourceReader.item(item.provider, item.id) };
+  if (item && isExtraSource(item.provider) && extraSourcesEnabled) item = { ...item, ...await sourceReader.item(item.provider, item.id, item) };
   if (ticket !== renderNumber) return;
   if (!item) {
     main.innerHTML = state('book', 'Title unavailable', 'The title may have moved or may be unavailable offline.', link('#/', 'Discover', 'discover', 'button secondary'));
@@ -613,6 +613,7 @@ function about() {
   openDialog('About ZukiManga', `<p>Browse series, save titles, and read public-domain comics or your own files. Your library and progress stay on this device.</p>
     <ul class="about-sources">${sourceList.map(([id, source]) => `<li><a href="${source.url}" target="_blank" rel="noopener noreferrer">${source.name} ${icon('external', 14)}</a>
       <span>${({ katana: 'English manga, manhwa and manhua chapters', pill: 'English manga chapters', weeb: 'English chapters; source verification may limit access', kitsu: 'Live series metadata', archive: 'Public-domain comics and scans', web: 'Open webcomic episodes' })[id]}</span></li>`).join('')}</ul>
+    <p><a href="licenses/NOTICE.txt">Third-party notices</a> · <a href="licenses/Apache-2.0.txt">Apache 2.0 license</a></p>
     <p>Use your browser’s Install app menu to add ZukiManga to your home screen.</p>
     ${installPrompt ? action('install', 'Install ZukiManga', 'down', 'primary') : ''}`);
 }

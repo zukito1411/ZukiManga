@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createNativeSources } from '../src/native-sources.js';
+
+const base = 'https://appassets.androidplatform.net/extensions/';
+const title = { id:'42.example', key:'pill:42.example', provider:'pill', type:'manga', title:'Example', language:'en' };
+const chapter = number => ({ id:`42-${number}.example-chapter-${number}`, key:`source-chapter:pill:42.example:42-${number}.example-chapter-${number}`, seriesKey:title.key, title:`Chapter ${number}`, number:String(number), language:'en', readable:true, pages:null });
+function fixture(extra = {}) {
+  const calls = []; let revision = 0;
+  const reader = createNativeSources({ base, fetcher:async value=>{
+    const url=new URL(value);calls.push(url);
+    if(extra.reply)return extra.reply(url);
+    if(url.pathname.endsWith('/search'))return Response.json({items:[{...title,description:'&lt;p&gt;Read &amp;quot;this&amp;quot;.&lt;/p&gt;'}],total:1,hasNext:false});
+    if(url.pathname.endsWith('/item'))return Response.json(title);
+    if(url.pathname.endsWith('/chapters'))return Response.json([chapter(10),chapter(2),chapter(1)]);
+    return Response.json([base+'image?provider=pill&url='+encodeURIComponent('https://cdn.readdetectiveconan.com/'+(++revision)+'.jpeg')]);
+  }});
+  return {reader,calls};
+}
+
+test('native source search calls the app extension engine and normalizes returned metadata',async()=>{
+ const {reader,calls}=fixture();const result=await reader.search('pill',{query:'Example',type:'manga'});
+ assert.equal(result.items[0].description,'Read "this".');
+ assert.ok(calls.every(url=>url.origin===new URL(base).origin&&url.pathname.startsWith('/extensions/')));
+ assert.equal(calls[0].searchParams.get('q'),'Example');
+});
+
+test('native indexes preserve numeric ordering and existing saved chapter keys',async()=>{
+ const {reader}=fixture();const rows=await reader.chapters(title);
+ assert.deepEqual(rows.map(row=>row.number),['1','2','10']);
+ const result=await reader.chapter(chapter(1).key);
+ assert.equal(result.current.key,chapter(1).key);assert.equal(result.next.key,chapter(2).key);assert.equal(result.current.feedPage,1);
+});
+
+test('expiring page links refresh the regular cache rather than reopening stale pages',async()=>{
+ const {reader,calls}=fixture();const key=chapter(1).key;
+ const first=await reader.chapter(key);assert.deepEqual((await reader.chapter(key)).pages,first.pages);
+ const fresh=await reader.chapter(key,{refresh:true});assert.notDeepEqual(fresh.pages,first.pages);
+ assert.deepEqual((await reader.chapter(key)).pages,fresh.pages);
+ assert.equal(calls.filter(url=>url.pathname.endsWith('/pages')).length,2);
+});
+
+test('native page requests reject cross-title chapters and arbitrary image URLs',async()=>{
+ const {reader,calls}=fixture();await assert.rejects(reader.chapter('source-chapter:pill:42.example:42-999.example-chapter-999'),/no longer lists/);
+ assert.equal(calls.some(url=>url.pathname.endsWith('/pages')),false);
+ const other=fixture({reply:url=>url.pathname.endsWith('/item')?Response.json(title):url.pathname.endsWith('/chapters')?Response.json([chapter(1)]):Response.json(['https://untrusted.example/image.jpg'])});
+ await assert.rejects(other.reader.chapter(chapter(1).key),/complete page list/);
+});
+
+test('extension failures remain failures and unsupported formats do not create requests',async()=>{
+ const {reader,calls}=fixture({reply:()=>Response.json({error:'Source verification required.'},{status:502})});
+ assert.deepEqual(await reader.search('pill',{type:'manhwa'}),{items:[],total:0,hasNext:false});assert.equal(calls.length,0);
+ await assert.rejects(reader.search('pill'),/Source verification required/);
+});

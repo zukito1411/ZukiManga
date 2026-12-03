@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = 'ZukiManga'
-include ':app'
+include ':app', ':extension-api'

@@ -47,13 +47,13 @@ Requires Node.js 22 or newer. No packages are required.
 
 The local site defaults to http://localhost:5173/. Set BASE_PATH=/ZukiManga/ to test the GitHub project path and PORT to change the port.
 
-The Android APK uses its native network adapter for MangaKatana and MangaPill. No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
+The Android APK runs the official Keiyoushi MangaKatana, MangaPill and optional Weeb Central extension APKs through a bundled native compatibility engine. Package versions and checksums are pinned; the host verifies their signing certificate before loading them. See [extension integration](docs/extensions.md). No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
 
 MangaDex has been removed from search, discovery, chapter reading and native network access. Saved titles and previous progress remain on the device. Old chapter bookmarks open the title's current reading options, and associated imported chapters keep their original library keys. Page positions are not transferred between different scans.
 
 Run `npm run catalog:refresh` to refresh the bundled Kitsu, Internet Archive and Pepper&Carrot metadata before committing. The release build uses the checked-in snapshot, so a provider outage does not block deployment.
 
-The provider audit checks representative manga, manhwa and manhua indexes and sampled chapter images. It reports English source availability, numbering gaps and failed requests. It cannot establish that every published chapter or every image is online. It is a manual network check and does not run in deployment CI.
+The manual provider audit uses the legacy JavaScript parsers as a site-protocol reference; those parsers are not bundled or executed by the current APK. It checks representative manga, manhwa and manhua indexes and sampled chapter images. It reports English source availability, numbering gaps and failed requests. It cannot establish that every published chapter or every image is online. It is a manual network check and does not run in deployment CI.
 
 Every push to main builds and publishes a signed Android release APK, retaining the five newest published APK releases. The GitHub Pages workflow is manual and builds the optional browser version. Set **Settings → Pages → Build and deployment → Source** to **GitHub Actions** to enable deployment.
 

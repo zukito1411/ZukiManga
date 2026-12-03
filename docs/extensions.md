@@ -1,0 +1,11 @@
+# Official extension integration
+
+Android uses unmodified official Keiyoushi MangaKatana 1.6.2, MangaPill 1.6.1 and optional Weeb Central 1.6.27 packages. These extensions still retrieve data from the respective sites. Keiyoushi does not host the manga library and using the software does not change the content rights or source access requirements.
+
+`android/extensions.lock.json` pins the official release URLs, APK SHA-256 hashes, package/version identities, English source IDs and signing certificate. `scripts/prepare-extensions.mjs` downloads and verifies the packages while preparing Android assets. At runtime `ExtensionHost` checks the hashes and official signer again, writes read-only private APK copies, then loads their source classes. No separate APK installation, account, microG, remote reader or HTTP listener is needed. Existing title/chapter keys and local reading progress are retained.
+
+`android/extension-api` vendors the real Mihon source API and selected networking helpers at revision `824efae44a98910e7000b860d79bba7617068da3`, with host-specific services. See its `LICENSE` and `NOTICE`; the same license and notices are bundled under `public/licenses` and linked from About & sources. The official packages carry the website selectors. The WebView uses typed `/extensions/` requests and shared chapter ordering and text normalization. The old `reader/web-sources.mjs` is retained only for reference tests and the manual historical provider audit; it is not included in app assets or browser builds.
+
+Compatibility is limited to the three pinned packages, not every extension in the repository or the separate Keiyoushi Runtime. Packages update through reviewed lock-file changes and new app releases; there is no arbitrary APK installation or automatic extension updater. Normal TLS, fixed source/CDN hosts and redirect checks remain enabled. Browser verification and source outages are reported rather than bypassed.
+
+Validation includes JavaScript bridge tests and a bounded Android instrumentation test that loads the official APKs and calls their search, details, chapters and pages against synthetic local source fixtures. Live internet reading is a separate check and is not proven by those fixtures. The optional static browser version does not execute Android extensions.

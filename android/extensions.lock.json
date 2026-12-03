@@ -1,0 +1,60 @@
+{
+  "store": "https://github.com/keiyoushi/extensions/raw/repo/index.pb",
+  "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
+  "extensions": [
+    {
+      "package": "eu.kanade.tachiyomi.extension.en.mangakatana",
+      "name": "MangaKatana",
+      "lib": "1.6",
+      "code": 106002,
+      "version": "1.6.2",
+      "url": "https://github.com/keiyoushi/extensions/releases/download/b4f9106-1/tachiyomi-en.mangakatana-v1.6.2.apk",
+      "sources": [
+        {
+          "id": "3170561626848540385",
+          "name": "MangaKatana",
+          "lang": "en"
+        }
+      ],
+      "sha256": "6e468060bdc3e67fe7408541d3a9b865a281192cbd1a1701042783cc86e1a979",
+      "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
+      "provider": "katana"
+    },
+    {
+      "package": "eu.kanade.tachiyomi.extension.en.mangapill",
+      "name": "MangaPill",
+      "lib": "1.6",
+      "code": 106001,
+      "version": "1.6.1",
+      "url": "https://github.com/keiyoushi/extensions/releases/download/b4f9106-1/tachiyomi-en.mangapill-v1.6.1.apk",
+      "sources": [
+        {
+          "id": "8448310129093543312",
+          "name": "MangaPill",
+          "lang": "en"
+        }
+      ],
+      "sha256": "b94626f89395340eafb0a30092bfb5bd188736704860c5e8e211d33dfc0f80ec",
+      "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
+      "provider": "pill"
+    },
+    {
+      "package": "eu.kanade.tachiyomi.extension.en.weebcentral",
+      "name": "Weeb Central",
+      "lib": "1.6",
+      "code": 106027,
+      "version": "1.6.27",
+      "url": "https://github.com/keiyoushi/extensions/releases/download/b4f9106-1/tachiyomi-en.weebcentral-v1.6.27.apk",
+      "sources": [
+        {
+          "id": "2131019126180322627",
+          "name": "Weeb Central",
+          "lang": "en"
+        }
+      ],
+      "sha256": "35bf8f15a6f724279bc75a5a0b6b7df8b0d5ea8b6dcbda1cee22d582cf034d4d",
+      "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
+      "provider": "weeb"
+    }
+  ]
+}

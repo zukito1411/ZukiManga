@@ -33,10 +33,12 @@ public final class MainActivity extends Activity {
     private static final String AGENT = "ZukiManga/1.0 (Android; https://github.com/zukito1411/ZukiManga)";
     private static final int FILE_REQUEST = 41;
     private WebView web;
+    private ExtensionHost extensions;
     private ValueCallback<Uri[]> fileResult;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        extensions = new ExtensionHost(this);
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.rgb(16, 15, 23));
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -71,6 +73,7 @@ public final class MainActivity extends Activity {
                 if (!"https".equals(request.getUrl().getScheme()) || !"GET".equals(request.getMethod()))
                     return error(403, "Forbidden");
                 String path = request.getUrl().getPath();
+                if (path != null && path.startsWith("/extensions/")) return extensions.handle(request.getUrl());
                 if ("/native".equals(path)) {
                     String target = request.getUrl().getQueryParameter("url");
                     return SourcePolicy.allows(target) ? remote(target) : error(403, "Source not allowed");
