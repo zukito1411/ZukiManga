@@ -1,0 +1,13 @@
+{
+  "name": "zukimanga",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "test": "node --test",
+    "build": "node scripts/build.mjs",
+    "dev": "node scripts/dev.mjs",
+    "catalog:refresh": "node scripts/refresh-catalog.mjs && node scripts/refresh-episodes.mjs"
+  }
+}

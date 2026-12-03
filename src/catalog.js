@@ -1,0 +1,196 @@
+export const formats = {
+  manga: 'Manga',
+  manhwa: 'Manhwa',
+  manhua: 'Manhua',
+  comics: 'Comics',
+};
+
+export const providers = {
+  kitsu: { name: 'Kitsu', url: 'https://kitsu.app/' },
+  dex: { name: 'MangaDex', url: 'https://mangadex.org/' },
+  archive: { name: 'Internet Archive', url: 'https://archive.org/details/comics' },
+  web: { name: 'Pepper&Carrot', url: 'https://www.peppercarrot.com/' },
+  local: { name: 'On this device' },
+};
+
+export const archiveQuery = 'collection:comics AND mediatype:texts AND date:[1800 TO 1955] AND (licenseurl:*publicdomain* OR rights:"Public Domain")';
+export const archiveFields = ['identifier', 'title', 'creator', 'description', 'date', 'licenseurl', 'rights'];
+
+const KITSU = 'https://kitsu.io/api/edge/manga';
+const ARCHIVE = 'https://archive.org';
+const safeId = /^[\w.-]+$/;
+
+function field(value) {
+  return String(Array.isArray(value) ? (value[0] ?? '') : (value ?? '')).trim();
+}
+
+export function httpsUrl(value) {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && !url.username && !url.password ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+export function kitsuItem(entry) {
+  const a = entry?.attributes;
+  const id = String(entry?.id ?? '');
+  if (!a || !/^\d+$/.test(id) || a.nsfw || a.ageRating === 'R18' || !Object.hasOwn(formats, a.subtype) || a.subtype === 'comics') return null;
+  const title = field(a.canonicalTitle);
+  if (!title) return null;
+  return {
+    key: 'kitsu:' + id,
+    id,
+    provider: 'kitsu',
+    type: a.subtype,
+    title,
+    aliases: [...Object.values(a.titles ?? {}), ...(a.abbreviatedTitles ?? [])].filter(Boolean),
+    cover: httpsUrl(a.posterImage?.medium ?? a.posterImage?.original),
+    description: field(a.synopsis || a.description),
+    year: field(a.startDate).slice(0, 4),
+    count: Number.isInteger(a.chapterCount) && a.chapterCount > 0 ? a.chapterCount : null,
+    status: field(a.status),
+    url: 'https://kitsu.app/manga/' + encodeURIComponent(a.slug || id),
+  };
+}
+
+export function archiveItem(entry) {
+  const id = field(entry?.identifier);
+  const title = field(entry?.title);
+  const year = field(entry?.date).match(/^\d{4}/)?.[0] ?? '';
+  if (!safeId.test(id) || !title || !archiveLicense(entry) || Number(year) < 1800 || Number(year) > 1955) return null;
+  return {
+    key: 'archive:' + id,
+    id,
+    provider: 'archive',
+    type: 'comics',
+    title,
+    creator: field(entry.creator),
+    description: field(entry.description).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(),
+    year,
+    cover: ARCHIVE + '/services/img/' + encodeURIComponent(id),
+    url: ARCHIVE + '/details/' + encodeURIComponent(id),
+  };
+}
+
+export function archiveLicense(entry) {
+  const license = field(entry?.licenseurl);
+  return /^https?:\/\/creativecommons\.org\/publicdomain\/(?:mark|zero)\//i.test(license) ||
+    /\bpublic domain\b/i.test(field(entry?.rights)) && !/\b(?:not|except)\b/i.test(field(entry?.rights));
+}
+
+export function matchText(item, query) {
+  const tokens = query.toLowerCase().trim().split(/\s+/);
+  const haystack = [item.title, item.creator, ...(item.aliases ?? [])].join(' ').toLowerCase();
+  return tokens.every(token => haystack.includes(token));
+}
+
+export function indexPage(items, { type, query = '', page = 1, size = 15, sort = 'popular' }) {
+  let matches = items.filter(item => (!type || type === item.type) && matchText(item, query));
+  if (sort === 'title') matches = matches.toSorted((a, b) => a.title.localeCompare(b.title));
+  if (sort === 'recent') matches = matches.toSorted((a, b) => b.year.localeCompare(a.year));
+  return { items: matches.slice((page - 1) * size, page * size), total: matches.length, hasNext: page * size < matches.length };
+}
+
+async function json(url) {
+  const response = await fetch(url, { signal: AbortSignal.timeout(10000) });
+  if (!response.ok) throw new Error('Catalog request returned ' + response.status + '.');
+  return response.json();
+}
+
+const calls = new Map();
+
+function cached(url) {
+  const now = Date.now();
+  const entry = calls.get(url);
+  if (entry && entry.expiry > now) return entry.promise;
+  if (calls.size >= 100) calls.delete(calls.keys().next().value);
+  const promise = json(url).catch(error => { calls.delete(url); throw error; });
+  calls.set(url, { promise, expiry: now + 5 * 60 * 1000 });
+  return promise;
+}
+
+const snapshot = () => cached(new URL('../data/catalog.json', import.meta.url).href);
+
+export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
+  if (provider === 'dex') return indexPage((await snapshot()).dex, { type, query, page, size, sort });
+  if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
+  try {
+    return provider === 'kitsu'
+      ? await kitsuPage({ type, query, page, size, sort })
+      : await archivePage({ query, page, size, sort });
+  } catch {
+    const offline = indexPage((await snapshot())[provider], { type, query, page, size, sort });
+    return { ...offline, cached: true };
+  }
+}
+
+async function kitsuPage({ type, query, page, size, sort }) {
+  const params = new URLSearchParams({ 'page[limit]': size, 'page[offset]': (page - 1) * size });
+  if (query) params.set('filter[text]', query);
+  if (type) params.set('filter[subtype]', type);
+  if (sort === 'recent') params.set('sort', '-startDate');
+  if (sort === 'title') params.set('sort', 'canonicalTitle');
+  if (!query && sort === 'popular') params.set('sort', 'popularityRank');
+  const data = await cached(KITSU + '?' + params);
+  const total = Number(data.meta?.count ?? 0);
+  return { items: data.data.map(kitsuItem).filter(Boolean), total, hasNext: Boolean(data.links?.next) || page * size < total };
+}
+
+export function archiveSearchUrl({ query = '', page = 1, size = 15, sort = 'popular' } = {}) {
+  const terms = query.match(/[\p{L}\p{N}]+/gu)?.join(' ');
+  const filter = terms ? ' AND title:(' + terms.split(' ').map(term => '"' + term + '"').join(' AND ') + ')' : '';
+  const params = new URLSearchParams({ q: archiveQuery + filter, rows: size, page, output: 'json' });
+  for (const name of archiveFields) params.append('fl[]', name);
+  params.set('sort[]', { popular: 'downloads desc', recent: 'date desc', title: 'titleSorter asc' }[sort] ?? 'downloads desc');
+  return ARCHIVE + '/advancedsearch.php?' + params;
+}
+
+async function archivePage(options) {
+  const { response } = await cached(archiveSearchUrl(options));
+  return {
+    items: response.docs.map(archiveItem).filter(Boolean),
+    total: response.numFound,
+    hasNext: options.page * options.size < response.numFound,
+  };
+}
+
+export async function itemByKey(key) {
+  const [provider, id] = String(key).split(':');
+  if (!safeId.test(id ?? '')) return null;
+  if (provider === 'dex') return (await snapshot()).dex.find(item => item.key === key) ?? null;
+  try {
+    if (provider === 'kitsu' && /^\d+$/.test(id)) return kitsuItem((await cached(KITSU + '/' + id)).data);
+    if (provider === 'archive') {
+      const data = await cached(ARCHIVE + '/metadata/' + encodeURIComponent(id));
+      return data.metadata ? archiveItem(data.metadata) : null;
+    }
+  } catch {
+    return (await snapshot())[provider]?.find(item => item.key === key) ?? null;
+  }
+  return null;
+}
+
+export async function sourceLinks(item) {
+  if (item.provider !== 'kitsu') return [];
+  const titles = [item.title, ...(item.aliases ?? [])].map(title => title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''));
+  const match = (await snapshot()).dex.find(entry =>
+    entry.type === item.type && [entry.title, ...entry.aliases].some(title => titles.includes(title.toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''))));
+  return match ? [{ name: 'MangaDex', url: match.url }, ...(match.links ?? [])] : [];
+}
+
+export async function archivePages(item) {
+  const id = encodeURIComponent(item.id);
+  const data = await cached(ARCHIVE + '/metadata/' + id);
+  if (!data.metadata || !archiveItem({ ...data.metadata, identifier: item.id }) ||
+      /^(?:true|1|yes)$/i.test(String(data.metadata['access-restricted-item'] ?? ''))) return null;
+  const scan = data.files?.find(file => file.format === 'Single Page Processed JP2 ZIP' && !file.private);
+  const count = Number(scan?.filecount ?? data.metadata.imagecount ?? data.metadata['number-of-pages']);
+  if (!Number.isSafeInteger(count) || count < 1 || count > 1500) return null;
+  const server = [data.server, data.d1, data.d2].find(host => /^(?:ia|dn)\d+\.[a-z]+\.archive\.org$/i.test(host));
+  if (!server || !/^\/\d+\/items\/[\w.-]+$/.test(data.dir) || !data.dir.endsWith('/' + item.id)) return null;
+  const base = 'https://' + server + '/BookReader/BookReaderImages.php?';
+  const params = new URLSearchParams({ id: item.id, itemPath: data.dir, server, scale: '2' });
+  return Array.from({ length: count }, (_, index) => base + params + '&page=n' + index);
+}
