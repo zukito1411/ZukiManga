@@ -1,4 +1,4 @@
-import { archivePages, catalog, formats, httpsUrl, itemByKey, matchText, providers, seriesSummary } from './catalog.js';
+import { archivePages, bundledCatalog, catalog, formats, httpsUrl, itemByKey, matchText, providers, seriesSummary } from './catalog.js';
 import { addBook, booksForSeries, entrySaved, library, localBooks, openBook, rememberPage, removeBook, saveItem } from './library.js';
 import { readImport } from './import.js';
 import { icon } from './icons.js';
@@ -179,15 +179,6 @@ const discoverRows = [
   ['manga', 'kitsu', 'Popular manga'], ['manhwa', 'kitsu', 'Popular manhwa'],
   ['manhua', 'kitsu', 'Popular manhua'], ['comics', 'archive', 'Comics to read'],
 ];
-const localCatalog = new URL('../data/catalog.json', import.meta.url).href;
-let discoverySnapshot;
-function getDiscovery() {
-  discoverySnapshot ??= fetch(localCatalog).then(r => {
-    if (!r.ok) throw new Error('The starter catalog could not be loaded.');
-    return r.json();
-  }).catch(error => { discoverySnapshot = null; throw error; });
-  return discoverySnapshot;
-}
 
 async function discover(ticket) {
   const last = Object.values(library.progress).sort((a, b) => b.time - a.time).slice(0, 6).map(row => row.item);
@@ -203,19 +194,24 @@ async function discover(ticket) {
       <div class="shelf-head"><h2 id="shelf-${type}">${heading}</h2>${link('#/browse/' + type, 'View all', 'arrow', 'text-link')}</div>
       <div data-shelf="${type}">${skeleton()}</div></section>`).join('')}
     <footer class="footer">${action('about', 'About & sources', 'info', 'quiet')}</footer>`;
-  let data;
-  try { data = await getDiscovery(); } catch { /* Each shelf can load directly below. */ }
   await Promise.all(discoverRows.map(async ([type, provider]) => {
-    try {
-      const rows = extraSourcesEnabled && provider === 'kitsu'
-        ? (await catalog({ type, provider: 'all', size: 6 })).items.slice(0, 6)
-        : data ? data[provider].filter(item => item.type === type).slice(0, 6)
-          : (await catalog({ type, provider, size: 6 })).items;
-      const sample = type === 'comics' ? [pepperSeries, ...rows.slice(0, 5)] : rows;
-      if (ticket === renderNumber) main.querySelector('[data-shelf="' + type + '"]').innerHTML = sample.length
+    const options = { type, provider, size: 6 };
+    const useReadingSources = extraSourcesEnabled && provider === 'kitsu';
+    const renderShelf = rows => {
+      if (ticket !== renderNumber) return;
+      const sample = type === 'comics' ? [pepperSeries, ...rows.slice(0, 5)] : rows.slice(0, 6);
+      main.querySelector('[data-shelf="' + type + '"]').innerHTML = sample.length
         ? cards(sample) : state(type, 'No titles right now', 'Open the full catalog for more results.');
+    };
+    const bundled = await bundledCatalog(options).catch(() => null);
+    if (bundled) renderShelf(bundled.items);
+    if ((bundled && !useReadingSources) || ticket !== renderNumber) return;
+
+    try {
+      const result = await catalog({ ...options, provider: useReadingSources ? 'all' : provider });
+      if (!bundled || (!result.cached && result.items.length)) renderShelf(result.items);
     } catch {
-      if (ticket === renderNumber) main.querySelector('[data-shelf="' + type + '"]').innerHTML =
+      if (!bundled && ticket === renderNumber) main.querySelector('[data-shelf="' + type + '"]').innerHTML =
         state('offline', 'Catalog unavailable', 'Check your connection or try again.');
     }
   }));

@@ -124,18 +124,28 @@ function cached(url) {
 
 const snapshot = () => cached(new URL('../data/catalog.json', import.meta.url).href);
 
+export async function bundledCatalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
+  const data = await snapshot();
+  return { ...indexPage(data[provider], { type, query, page, size, sort }), cached: true };
+}
+
 export async function searchSeries(options) {
   const sources = extraSourcesEnabled ? automaticSources(options.type) : ['kitsu'];
   const responses = await Promise.allSettled([
     ...sources.map(provider => catalog({ ...options, provider })),
   ]);
   const results = responses.filter(row => row.status === 'fulfilled').map(row => row.value);
-  if (!results.length) throw new Error('The title sources are temporarily unavailable.');
   const bySource = Object.fromEntries(responses.flatMap((row, i) => row.status === 'fulfilled' ? [[sources[i], row.value]] : []));
-  return { items: mergeReadingResults(sources.flatMap(id => bySource[id]?.items ?? [])),
+  const failedSources = sources.filter((_, i) => responses[i].status === 'rejected');
+  const items = mergeReadingResults(sources.flatMap(id => bySource[id]?.items ?? []));
+  if (!results.length || (!items.length && (failedSources.length || (!options.query && options.page === 1)))) {
+    const bundled = await bundledCatalog({ ...options, provider: 'kitsu' });
+    return { ...bundled, sources: ['kitsu'], failedSources, federated: true };
+  }
+  return { items,
     total: results.reduce((total, row) => total + row.total, 0),
     hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached), estimated: results.some(row => row.estimated),
-    sources: Object.keys(bySource), failedSources: sources.filter((_, i) => responses[i].status === 'rejected'), federated: true };
+    sources: Object.keys(bySource), failedSources, federated: true };
 }
 
 export function mergeReadingResults(items) {
@@ -160,8 +170,7 @@ export async function catalog({ provider, type, query = '', page = 1, size = 15,
       ? await kitsuPage({ type, query, page, size, sort })
       : await archivePage({ query, page, size, sort });
   } catch {
-    const offline = indexPage((await snapshot())[provider], { type, query, page, size, sort });
-    return { ...offline, cached: true };
+    return bundledCatalog({ provider, type, query, page, size, sort });
   }
 }
 
