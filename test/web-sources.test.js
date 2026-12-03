@@ -17,7 +17,7 @@ test('MangaPill search combines separate title and cover anchors without duplica
   const result = parseSourceSearch('pill', html);
   assert.equal(result.items.length, 1);
   assert.equal(result.items[0].title, 'Example');
-  assert.ok(result.items[0].cover);
+  assert.equal(result.items[0].cover, 'https://cdn.readdetectiveconan.com/file/i/42.jpeg');
   assert.equal(result.hasNext, true);
   assert.equal(parseSourceSeries('pill', series.id, title).description, 'A & B');
 });
@@ -46,6 +46,8 @@ test('page manifests reject missing links, unsupported hosts and verification do
   assert.throws(() => parseSourcePages('weeb', '<h1>Just a moment</h1><div class="cf-chl-test">'), /verification/);
   assert.deepEqual(parseSourcePages('weeb', '<section x-data="scroll()"><img src="https://temp.compsci88.com/file/1.jpg"></section>'), ['https://temp.compsci88.com/file/1.jpg']);
   assert.equal(sourceImage('http://cdn.readdetectiveconan.com/1.jpeg', 'pill'), '');
+  assert.equal(sourceImage(undefined, 'pill'), '');
+  assert.equal(sourceImage('', 'pill'), '');
   assert.equal(sourceImage('https://cdn.readdetectiveconan.com.evil.example/1.jpeg', 'pill'), '');
   assert.throws(() => sourcePath('pill', '../escape'), /Invalid/);
 });

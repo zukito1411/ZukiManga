@@ -34,6 +34,7 @@ function htmlOk(html) {
     throw new Error('The source is asking for browser verification. Try another reading source.');
 }
 function absolute(value, base) {
+  if (typeof value !== 'string' || !value.trim()) return null;
   try {
     const url = new URL(value, base);
     return url.protocol === 'https:' && !url.username && !url.password && !url.port ? url : null;
