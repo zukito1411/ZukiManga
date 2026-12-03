@@ -8,10 +8,45 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class LiveReaderTest {
     @Test fun mangaKatanaChapterLoads() = verifyChapter("katana", "Naruto", "Naruto")
     @Test fun mangaPillChapterLoads() = verifyChapter("pill", "One Piece", "One Piece")
+
+    @Test fun mangaKatanaCatalogFormatsStaySeparate() {
+        val host = ExtensionHost(InstrumentationRegistry.getInstrumentation().targetContext)
+        val formats = listOf("manga", "manhwa", "manhua")
+        val executor = Executors.newFixedThreadPool(formats.size)
+        val start = CyclicBarrier(formats.size)
+        try {
+            val catalogs = formats.associateWith { type ->
+                executor.submit<List<JSONObject>> {
+                    start.await(10, TimeUnit.SECONDS)
+                    val response = host.handle(Uri.parse("https://appassets.androidplatform.net/extensions/search?provider=katana&type=$type"))
+                    val body = response.data.bufferedReader().use { it.readText() }
+                    assertEquals("$type catalog request failed", 200, response.statusCode)
+                    val items = JSONObject(body).getJSONArray("items")
+                    assertTrue("$type did not return six titles", items.length() >= 6)
+                    (0 until items.length()).map(items::getJSONObject)
+                }
+            }.mapValues { (_, search) -> search.get(65, TimeUnit.SECONDS) }
+
+            val ids = catalogs.values.flatten().map { it.getString("id") }
+            assertEquals("Catalog formats contained duplicate series IDs", ids.size, ids.toSet().size)
+            for ((type, items) in catalogs) {
+                val id = items.first().getString("id")
+                val response = host.handle(Uri.parse("https://appassets.androidplatform.net/extensions/item?provider=katana&id=$id"))
+                val body = response.data.bufferedReader().use { it.readText() }
+                assertEquals("$type title details request failed", 200, response.statusCode)
+                assertEquals("$type first item did not match the source title details", type, JSONObject(body).getString("type"))
+            }
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 
     private fun verifyChapter(provider: String, query: String, title: String) {
         val host = ExtensionHost(InstrumentationRegistry.getInstrumentation().targetContext)

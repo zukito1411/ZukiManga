@@ -5,7 +5,7 @@ adb install -r android/app/build/outputs/apk/debug/app-debug.apk
 adb install -r android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 trap 'adb logcat -d -s ZukiMangaExtensions:W AndroidRuntime:E' EXIT
 failed=0
-for test in ExtensionHostTest 'LiveReaderTest#mangaKatanaChapterLoads' 'LiveReaderTest#mangaPillChapterLoads'; do
+for test in ExtensionHostTest 'LiveReaderTest#mangaKatanaChapterLoads' 'LiveReaderTest#mangaPillChapterLoads' 'LiveReaderTest#mangaKatanaCatalogFormatsStaySeparate'; do
   log=$(mktemp)
   echo "Running $test"
   adb shell am instrument -w -e class "com.zukito.zukimanga.$test" com.zukito.zukimanga.test/androidx.test.runner.AndroidJUnitRunner | tee "$log"
