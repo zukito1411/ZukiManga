@@ -12,6 +12,8 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.*
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
@@ -32,6 +34,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private val seeds = ConcurrentHashMap<String, SManga>()
     private val cache = ConcurrentHashMap<String, Snapshot>()
     private val guards = ConcurrentHashMap<String, Any>()
+    private val searchLocks = ConcurrentHashMap<String, Mutex>()
     private data class Snapshot(val manga: SManga, val chapters: List<SChapter>, val expires: Long)
 
     init {
@@ -193,7 +196,14 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         val page = uri.getQueryParameter("page")?.toIntOrNull()?.coerceIn(1, 10000) ?: 1
         val query = uri.getQueryParameter("q").orEmpty().take(150)
         val sort = uri.getQueryParameter("sort") ?: "popular"
-        val result = runBlocking { withTimeout(60000) { source(provider).getSearchManga(page, query, filters(provider, type, sort)) } }
+        val result = runBlocking {
+            withTimeout(60000) {
+                // Extensions can reuse mutable filters across catalog requests.
+                searchLocks.computeIfAbsent(provider) { Mutex() }.withLock {
+                    source(provider).getSearchManga(page, query, filters(provider, type, sort))
+                }
+            }
+        }
         val items = JSONArray()
         for (manga in result.mangas) {
             val id = sourceId(provider, manga.url)

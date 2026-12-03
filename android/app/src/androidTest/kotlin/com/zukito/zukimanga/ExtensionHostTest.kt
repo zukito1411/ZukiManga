@@ -13,11 +13,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class ExtensionHostTest {
     @Test fun officialPackagesExecuteCatalogDetailsChaptersAndPages() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        val requests = mutableListOf<String>()
+        val requests = ConcurrentLinkedQueue<String>()
         val fixture = Interceptor { chain ->
             val original = chain.request()
             check(SourcePolicy.allows(original.url.toString()))
@@ -82,5 +86,23 @@ class ExtensionHostTest {
         assertTrue(requests.any { it.contains("mangapill.com/search") })
         assertTrue(requests.any { it.contains("include=manhwa") })
         assertTrue(requests.any { it.contains("include=manhua") })
+
+        val formats = listOf("manga", "manhwa", "manhua")
+        val executor = Executors.newFixedThreadPool(formats.size)
+        try {
+            repeat(8) { index ->
+                val start = CyclicBarrier(formats.size)
+                val searches = formats.map { type ->
+                    executor.submit<String> {
+                        start.await(10, TimeUnit.SECONDS)
+                        val found = JSONObject(json("search?provider=katana&type=$type&page=${index + 1}"))
+                        found.getJSONArray("items").getJSONObject(0).getString("id")
+                    }
+                }
+                assertEquals(formats.map { "$it.42" }, searches.map { it.get(20, TimeUnit.SECONDS) })
+            }
+        } finally {
+            executor.shutdownNow()
+        }
     }
 }
