@@ -1,5 +1,5 @@
-import { archivePages, catalog, formats, httpsUrl, itemByKey, matchText, providers, readableSeries } from './catalog.js';
-import { addBook, entrySaved, library, localBooks, openBook, persist, rememberPage, removeBook, saveItem } from './library.js';
+import { archivePages, catalog, formats, httpsUrl, itemByKey, matchText, providers, readableSeries, seriesSummary } from './catalog.js';
+import { addBook, booksForSeries, entrySaved, library, localBooks, openBook, persist, rememberPage, removeBook, saveItem } from './library.js';
 import { readImport } from './import.js';
 import { icon } from './icons.js';
 import { episodes, pepperSeries } from './episodes.js';
@@ -18,9 +18,23 @@ const nav = [
 ];
 const sourceList = Object.entries(providers).filter(([id]) => id !== 'local');
 const encode = encodeURIComponent;
-const feedQuery = page => page > 1 ? '?feed=' + page : '';
-const titleUrl = (key, page) => '#/title/' + encode(key) + feedQuery(page);
-const readerUrl = (key, page) => '#/reader/' + encode(key) + feedQuery(page);
+const languageCode = /^[a-z]{2,3}(?:-[a-z]{2,4})?$/;
+const languageNames = new Intl.DisplayNames(['en'], { type: 'language' });
+function languageLabel(code) {
+  if (code === 'all') return 'All available languages';
+  const label = ({ 'es-la': 'Latin American Spanish', 'pt-br': 'Brazilian Portuguese',
+    'zh-ro': 'Chinese (romanized)', 'ja-ro': 'Japanese (romanized)', 'ko-ro': 'Korean (romanized)' })[code];
+  if (label) return label;
+  try { return languageNames.of(code); } catch { return code; }
+}
+function feedQuery(page, language) {
+  const params = new URLSearchParams();
+  if (page > 1) params.set('feed', page);
+  if (language) params.set('lang', language);
+  return params.size ? '?' + params : '';
+}
+const titleUrl = (key, page, language) => '#/title/' + encode(key) + feedQuery(page, language);
+const readerUrl = (key, page, language) => '#/reader/' + encode(key) + feedQuery(page, language);
 const defaultSource = directEnabled ? 'dex' : 'kitsu';
 
 let view = {};
@@ -28,6 +42,7 @@ let renderNumber = 0;
 let toastTimer;
 let reader;
 let installPrompt;
+let pendingImportTitle;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -48,6 +63,7 @@ function parsePath() {
   let key = '';
   try { key = decodeURIComponent(param); } catch { /* Invalid links open the error view. */ }
   const page = Math.min(10000, Math.max(1, Math.floor(Number(p.get('page')) || 1)));
+  const language = p.get('lang') ?? '';
   return {
     kind: ['browse', 'search', 'library', 'title', 'reader'].includes(kind) ? kind : 'discover',
     type: Object.hasOwn(formats, key) ? key : 'manga',
@@ -58,6 +74,7 @@ function parsePath() {
     sort: ['title', 'recent'].includes(p.get('sort')) ? p.get('sort') : 'popular',
     comicPage: Math.min(10000, Math.max(1, Math.floor(Number(p.get('comics')) || 1))),
     feedPage: Math.min(100, Math.max(1, Math.floor(Number(p.get('feed')) || 1))),
+    chapterLanguage: language === 'all' || languageCode.test(language) ? language : '',
   };
 }
 
@@ -143,7 +160,7 @@ function cards(items, { resume = false } = {}) {
   remember(items);
   return `<div class="card-grid">${items.map(item => {
     const progress = library.progress[item.key];
-    const href = resume ? readerUrl(item.key, item.feedPage) : titleUrl(item.key);
+    const href = resume ? readerUrl(item.key, item.feedPage, item.feedLanguage || item.chapterLanguage) : titleUrl(item.key);
     return `<a class="catalog-card" href="${href}" aria-label="${esc(item.title)}">
       ${cover(item)}
       <strong title="${esc(item.title)}">${esc(item.title)}</strong>
@@ -253,7 +270,7 @@ async function browse(ticket) {
   const { type, page, sort, source } = view;
   const provider = type === 'comics' ? 'archive' : source;
   main.innerHTML = `<div class="page-head"><h1>${formats[type]}</h1>
-    <p>${type === 'comics' ? 'Browse and read digitized public-domain comics.' : 'Browse series and read available English chapters in ZukiManga.'}</p></div>
+    <p>${type === 'comics' ? 'Browse and read digitized public-domain comics.' : 'Browse series and read available chapters in ZukiManga.'}</p></div>
     ${categoryTabs(type)}${controls(provider !== 'archive')}
     ${type === 'comics' && page === 1 ? `<a class="featured-series" href="${titleUrl(pepperSeries.key)}"><img src="${pepperSeries.cover}" alt="" loading="lazy"><div><span>Open webcomic</span><strong>Pepper &amp; Carrot</strong><small>Read episodes in ZukiManga</small></div>${icon('arrow')}</a>` : ''}
     <div id="results">${skeleton(12)}</div>`;
@@ -304,19 +321,30 @@ async function routeItem(key) {
 }
 
 function chapterList(title, rows, feed, itemKey, page) {
-  if (!rows.length && !feed?.hasNext && page === 1) return '';
+  const language = feed?.language;
+  const options = [...new Set([...(feed?.languages ?? []), language])]
+    .filter(code => code && code !== 'all').sort();
+  if (!rows.length && !options.length && !feed?.hasNext && page === 1) return '';
   const paging = page > 1 || feed?.hasNext ? `<nav class="pager" aria-label="Chapter list pages">
-    ${page > 1 ? link(titleUrl(itemKey, page - 1), 'Previous', 'previous', 'button secondary') : '<span></span>'}
+    ${page > 1 ? link(titleUrl(itemKey, page - 1, language), 'Previous', 'previous', 'button secondary') : '<span></span>'}
     <span>Page ${page}</span>
-    ${feed?.hasNext ? link(titleUrl(itemKey, page + 1), 'Next', 'next', 'button secondary advance') : '<span></span>'}
+    ${feed?.hasNext ? link(titleUrl(itemKey, page + 1, language), 'Next', 'next', 'button secondary advance') : '<span></span>'}
   </nav>` : '';
-  return `<section class="source-actions"><h2>${title}</h2><div class="episodes">${rows.map(row =>
-    link(readerUrl(row.key, row.feedPage), row.title, 'book', 'episode')).join('')}</div>${paging}</section>`;
+  const picker = options.length ? `<label>Chapter language <select data-chapter-language>
+    ${['all', ...options].map(code => `<option value="${esc(code)}"${code === language ? ' selected' : ''}>${esc(languageLabel(code))}</option>`).join('')}
+    </select></label>` : '';
+  const missingEnglish = language === 'all' && options.length && !options.includes('en');
+  return `<section class="source-actions"><div class="chapter-heading"><h2>${title}</h2>${picker}</div>
+    ${missingEnglish ? '<p>This source has no hosted English chapters for this title.</p>' : ''}
+    <div class="episodes">${rows.map(row =>
+    link(readerUrl(row.key, row.feedPage, row.chapterLanguage),
+      row.title + (language === 'all' && row.language ? ' · ' + languageLabel(row.language) : ''), 'book', 'episode')).join('')}</div>${paging}</section>`;
 }
 
 async function detail(ticket) {
   main.innerHTML = `<div role="status" class="loading">Loading title…</div>`;
   const page = view.feedPage;
+  const requestedLanguage = view.chapterLanguage;
   const item = await routeItem(view.key);
   if (ticket !== renderNumber) return;
   if (!item) {
@@ -326,6 +354,8 @@ async function detail(ticket) {
   remember([item]);
   document.title = item.title + ' · ZukiManga';
   const canRead = item.provider === 'archive' || item.provider === 'local';
+  const local = item.provider === 'local';
+  const associated = local ? [] : booksForSeries(item.key).catch(() => []);
   const progress = library.progress[item.key];
   const web = item.provider === 'web';
   let chapters = web ? await episodes() : [];
@@ -335,34 +365,43 @@ async function detail(ticket) {
   if (!canRead && !web) {
     try {
       series = await readableSeries(item);
-      feed = series && await dexChapters(series.id, page);
+      feed = series && await dexChapters(series.id, page, requestedLanguage);
       chapters = (feed?.items ?? []).map(chapter => ({
-        ...chapter, key: chapterKey(chapter.id), feedPage: page,
+        ...chapter, key: chapterKey(chapter.id), feedPage: page, chapterLanguage: feed.language,
       }));
     } catch { chapterError = true; }
   }
+  const imported = await associated;
   if (ticket !== renderNumber) return;
-  const seriesProgress = series && Object.values(library.progress)
-    .filter(row => row.item.seriesKey === series.key).sort((a, b) => b.time - a.time)[0];
-  const startingChapter = seriesProgress?.item ?? chapters[0];
-  const local = item.provider === 'local';
+  remember(imported);
+  const seriesProgress = Object.values(library.progress).filter(row => {
+    const entry = row.item;
+    if (entry.provider === 'local') return imported.some(book => book.key === entry.key);
+    return entry.seriesKey === series?.key && Boolean(series) &&
+      (!requestedLanguage || requestedLanguage === 'all' || entry.chapterLanguage === requestedLanguage);
+  }).sort((a, b) => b.time - a.time)[0];
+  const startingChapter = seriesProgress?.item ?? chapters[0] ?? imported[0];
+  const synopsis = seriesSummary(item.description);
   main.innerHTML = `<a class="text-link detail-back" href="${local ? '#/library' : '#/browse/' + item.type}">${icon('back', 16)} ${local ? 'My library' : formats[item.type]}</a>
     <section class="detail">
       ${cover(item, 'detail-cover')}
       <div class="detail-info"><p class="eyebrow">${formats[item.type]} <span>·</span> ${esc(providers[item.provider].name)}</p>
       <h1>${esc(item.title)}</h1>
       <p class="detail-meta">${esc([item.creator, item.year, item.status, item.count ? item.count + (local ? ' pages' : ' chapters') : ''].filter(Boolean).join(' · '))}</p>
-      ${item.description ? `<p class="description">${esc(item.description)}</p>` : ''}
+      ${synopsis ? `<p class="description">${esc(synopsis)}</p>` : ''}
       <div class="detail-actions">
-      ${canRead ? link(readerUrl(item.key), progress ? 'Continue reading' : 'Start reading', 'book', 'button primary') : ''}
-      ${startingChapter ? link(readerUrl(startingChapter.key, startingChapter.feedPage), seriesProgress ? 'Continue reading' : 'Start reading', 'book', 'button primary') : ''}
+      ${canRead ? link(readerUrl(item.key), progress ? 'Continue reading' : 'Start reading', 'book', 'button primary') :
+        startingChapter ? link(readerUrl(startingChapter.key, startingChapter.feedPage, startingChapter.feedLanguage || startingChapter.chapterLanguage), seriesProgress ? 'Continue reading' : 'Start reading', 'book', 'button primary') : ''}
         ${local ? action('remove-local', 'Remove file', 'close', 'secondary')
           : action('save', entrySaved(item.key) ? 'Saved' : 'Save to library', entrySaved(item.key) ? 'checked' : 'bookmark', 'secondary')}
+        ${!local ? action('import-title', 'Import chapters', 'plus', 'secondary') : ''}
       </div>
-      ${chapterList(web ? 'Episodes' : 'English chapters', chapters, feed, item.key, web ? 1 : page)}
+      ${chapterList(web ? 'Episodes' : 'Chapters', chapters, feed, item.key, web ? 1 : page)}
+      ${chapterList('On this device', imported, null, item.key, 1)}
       ${!canRead && !web && !chapters.length ? `<div class="source-actions">
         <p>${chapterError ? 'The chapter service is temporarily unavailable.' :
-          'No English chapters available in the app' + (page > 1 ? ' on this page.' : ' for this title.')}</p>
+          'No hosted chapters' + (requestedLanguage && requestedLanguage !== 'all' ? ' in ' + esc(languageLabel(requestedLanguage)) : '') +
+          (page > 1 ? ' on this page.' : ' for this title.')}</p>
         ${chapterError ? action('refresh', 'Try again', '', 'secondary') : ''}</div>` : ''}
       ${web ? `<div class="source-actions">${pepperCredit}</div>` : ''}</div>
     </section>`;
@@ -428,7 +467,7 @@ function paintReader() {
   const scroll = library.mode === 'scroll';
   main.innerHTML = `<div class="reader">
     <header class="reader-toolbar">
-      <a href="${titleUrl(item.seriesKey ?? item.key, item.feedPage)}" class="icon-button" aria-label="Back to title">${icon('back')}</a>
+      <a href="${titleUrl(item.seriesKey ?? item.key, item.feedPage, item.feedLanguage)}" class="icon-button" aria-label="Back to title">${icon('back')}</a>
       <h1 title="${esc(item.title)}">${esc(item.title)}</h1>
       <div class="reader-options"><label>${icon(scroll ? 'scroll' : 'page', 17)}<span class="sr-only">Reading mode</span>
       <select data-reader="mode"><option value="page">Paged</option><option value="scroll" ${scroll ? 'selected' : ''}>Scroll</option></select></label>
@@ -471,7 +510,7 @@ async function openReader(ticket) {
   main.innerHTML = `<div role="status" class="loading">Opening reader…</div>`;
   const key = view.key;
   if (key.startsWith('dex-chapter:')) {
-    await openDexReader(key, view.feedPage, ticket);
+    await openDexReader(key, view.feedPage, view.chapterLanguage, ticket);
     return;
   }
   const item = await routeItem(key);
@@ -482,7 +521,7 @@ async function openReader(ticket) {
   }
   let urls = null;
   let nextEpisode;
-  if (item.seriesKey) {
+  if (item.provider === 'web') {
     const chapters = await episodes();
     urls = item.pages;
     nextEpisode = chapters[chapters.findIndex(chapter => chapter.key === key) + 1];
@@ -504,7 +543,7 @@ async function openReader(ticket) {
   paintReader();
 }
 
-async function openDexReader(key, page, ticket) {
+async function openDexReader(key, page, feedLanguage, ticket) {
   const chapter = await dexChapter(key.slice('dex-chapter:'.length));
   if (ticket !== renderNumber) return;
   if (!chapter) {
@@ -512,21 +551,22 @@ async function openDexReader(key, page, ticket) {
     return;
   }
   const { series, pages, groups } = chapter;
+  const chapterLanguage = chapter.language ?? 'en';
   const item = { ...series, id: chapter.id, key, seriesKey: series.key, feedPage: page,
-    title: series.title + ' · ' + chapter.title, groups };
+    chapterLanguage, feedLanguage, title: series.title + ' · ' + chapter.title, groups };
   remember([series]);
   let nextEpisode;
   try {
-    const feed = await dexChapters(series.id, page);
+    const feed = await dexChapters(series.id, page, feedLanguage || chapterLanguage);
     const i = feed?.items.findIndex(row => row.id === chapter.id) ?? -1;
-    let next = i >= 0 ? feed.items[i + 1] : null;
+    const isNext = row => row.language === chapterLanguage && (row.number == null || row.number !== chapter.number);
+    let next = i >= 0 ? feed.items.slice(i + 1).find(isNext) : null;
     let nextPage = page;
     if (i >= 0 && !next && feed.hasNext) {
       nextPage++;
-      next = (await dexChapters(series.id, nextPage))?.items.find(row =>
-        row.number == null || row.number !== chapter.number);
+      next = (await dexChapters(series.id, nextPage, feedLanguage || chapterLanguage))?.items.find(isNext);
     }
-    if (next) nextEpisode = { key: chapterKey(next.id), feedPage: nextPage };
+    if (next) nextEpisode = { key: chapterKey(next.id), feedPage: nextPage, chapterLanguage: feedLanguage || chapterLanguage };
   } catch { /* The selected chapter can still be read. */ }
   if (ticket !== renderNumber) return;
   const urls = Array.from({ length: pages }, (_, i) => chapterImage(chapter.id, i));
@@ -574,6 +614,10 @@ document.addEventListener('submit', event => {
 
 document.addEventListener('change', event => {
   const el = event.target;
+  if (Object.hasOwn(el.dataset, 'chapterLanguage')) {
+    location.hash = titleUrl(view.key, 1, el.value);
+    return;
+  }
   if (el.dataset.filter) {
     location.hash = listUrl({ [el.dataset.filter]: el.value, page: 1, comicPage: 1 });
   }
@@ -596,11 +640,16 @@ document.addEventListener('click', async event => {
   if (!button) return;
   const name = button.dataset.action;
   if (name === 'about') about();
-  if (name === 'import') files.click();
+  if (name === 'import' || name === 'import-title') {
+    pendingImportTitle = name === 'import-title' ? cache.get(view.key) : undefined;
+    files.click();
+  }
   if (name === 'refresh') render();
   if (name === 'previous') goPage(reader.index - 1);
   if (name === 'next') {
-    if (reader.index === reader.urls.length - 1 && reader.nextEpisode) location.hash = readerUrl(reader.nextEpisode.key, reader.nextEpisode.feedPage);
+    if (reader.index === reader.urls.length - 1 && reader.nextEpisode) {
+      location.hash = readerUrl(reader.nextEpisode.key, reader.nextEpisode.feedPage, reader.nextEpisode.chapterLanguage);
+    }
     else goPage(reader.index + 1);
   }
   if (name === 'retry-page') {
@@ -637,13 +686,15 @@ document.addEventListener('click', async event => {
 });
 
 files.addEventListener('change', async () => {
+  const title = pendingImportTitle;
+  pendingImportTitle = undefined;
   const selection = [...files.files];
   files.value = '';
   if (!selection.length) return;
   message('Importing comic…');
   try {
     const book = await readImport(selection);
-    const item = await addBook(book.title || 'Imported comic', book.pages);
+    const item = await addBook(book.title || 'Imported comic', book.pages, title);
     remember([item]);
     location.hash = readerUrl(item.key);
     message('Comic saved for offline reading.');

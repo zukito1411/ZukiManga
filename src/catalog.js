@@ -88,6 +88,11 @@ export function matchText(item, query) {
   return tokens.every(token => haystack.includes(token));
 }
 
+export function seriesSummary(value) {
+  return String(value ?? '').split(/^[ \t]*(?:\*\*)?(?:external )?links:?(?:\*\*)?:?[ \t]*$/im)[0]
+    .replace(/(?:\s*---\s*)$/, '').replace(/\[([^\]]+)\]\(https?:\/\/[^)\n]+\)/g, '$1').trim();
+}
+
 export function indexPage(items, { type, query = '', page = 1, size = 15, sort = 'popular' }) {
   let matches = items.filter(item => (!type || type === item.type) && matchText(item, query));
   if (sort === 'title') matches = matches.toSorted((a, b) => a.title.localeCompare(b.title));

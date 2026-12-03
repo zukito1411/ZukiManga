@@ -30,10 +30,13 @@ async function get(path) {
 
 export const dexItem = id => get('series/' + encodeURIComponent(id));
 export const dexChapter = id => get('chapter/' + encodeURIComponent(id));
-export const dexChapters = (id, page = 1) => get('series/' + encodeURIComponent(id) + '/chapters?page=' + page);
+export function dexChapters(id, page = 1, language) {
+  const query = new URLSearchParams({ page, lang: language || 'auto' });
+  return get('series/' + encodeURIComponent(id) + '/chapters?' + query);
+}
 
 export function dexCatalog({ type, query, page = 1, size = 15, sort = 'popular' }) {
-  const params = new URLSearchParams({ page, limit: size, sort });
+  const params = new URLSearchParams({ page, limit: size, sort, languages: 'all' });
   if (query) params.set('q', query);
   if (type) params.set('type', type);
   return get('catalog?' + params);

@@ -137,6 +137,9 @@ select, .query-form input { min-height: 39px; border: 1px solid var(--edge); bor
 .detail-actions { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
 .source-actions { border-top: 1px solid var(--edge); margin-top: 24px; padding-top: 19px; }
 .source-actions h2 { font-size: 17px; }
+.chapter-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.chapter-heading label { color: var(--muted); font-size: 13px; }
+.chapter-heading select { margin-inline-start: 6px; max-width: min(46vw, 240px); }
 .source-actions .detail-actions { margin-top: 10px; }
 .source-actions p { font-size: 13px; margin-top: 9px; }
 

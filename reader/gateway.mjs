@@ -6,6 +6,7 @@ const PAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image
 const RATINGS = ['safe', 'suggestive'];
 const FEED_SIZE = 100;
 const SEARCH_SIZE = 20;
+const LANGUAGE = /^[a-z]{2,3}(?:-[a-z]{2,4})?$/;
 
 class GatewayError extends Error {
   constructor(status, message) { super(message); this.status = status; }
@@ -39,6 +40,7 @@ function seriesItem(entry) {
     title,
     aliases: (a.altTitles ?? []).slice(0, 30).flatMap(Object.values),
     description: normalizeTitle(a.description),
+    languages: (a.availableTranslatedLanguages ?? []).filter(language => LANGUAGE.test(language)),
     year: a.year ? String(a.year) : '',
     status: a.status,
     cover: /^[a-z0-9._-]+\.(?:jpg|jpeg|png|webp)$/i.test(coverName ?? '')
@@ -132,14 +134,14 @@ export function createGateway({
   function chapterItem(entry) {
     const a = entry?.attributes;
     if (!UUID.test(entry?.id) || denyChapters.has(entry.id) ||
-      a?.externalUrl || a?.translatedLanguage !== 'en' || !Number.isInteger(a.pages) ||
+      a?.externalUrl || !LANGUAGE.test(a?.translatedLanguage ?? '') || !Number.isInteger(a.pages) ||
       a.pages < 1 || a.pages > 1200) return null;
     const groups = (entry.relationships ?? []).filter(row => row.type === 'scanlation_group');
     if (groups.some(group => denyGroups.has(group.id))) return null;
     const seriesId = entry.relationships?.find(row => row.type === 'manga')?.id;
     if (!UUID.test(seriesId)) return null;
     const title = ['Chapter ' + (a.chapter || '—'), a.title].filter(Boolean).join(' · ');
-    return { id: entry.id, seriesId, title, number: a.chapter, volume: a.volume,
+    return { id: entry.id, seriesId, title, number: a.chapter, volume: a.volume, language: a.translatedLanguage,
       pages: a.pages, groups: groups.filter(row => UUID.test(row.id)).map(row => ({
         id: row.id, name: row.attributes?.name || 'Scanlation group',
       })) };
@@ -167,8 +169,8 @@ export function createGateway({
     const type = url.searchParams.get('type');
     const limit = integerParam(url.searchParams.get('limit'), SEARCH_SIZE, 1, SEARCH_SIZE);
     const offset = (page - 1) * limit;
-    const params = paramsFor({ limit, offset, 'includes[]': 'cover_art',
-      'availableTranslatedLanguage[]': 'en', hasAvailableChapters: 'true' });
+    const params = paramsFor({ limit, offset, 'includes[]': 'cover_art', hasAvailableChapters: 'true' });
+    if (url.searchParams.get('languages') !== 'all') params.set('availableTranslatedLanguage[]', 'en');
     const languages = Object.hasOwn(TYPES, type) ? TYPES[type] : Object.values(TYPES).flat();
     for (const language of languages) {
       params.append('originalLanguage[]', language);
@@ -183,23 +185,38 @@ export function createGateway({
       total: result?.total ?? 0, hasNext: offset + limit < Math.min(result?.total ?? 0, 10000) };
   }
 
-  async function feed(id, url) {
-    const page = pageNumber(url.searchParams.get('page'), 100);
+  async function feedPage(id, page, language) {
     const offset = (page - 1) * FEED_SIZE;
-    const params = paramsFor({ limit: FEED_SIZE, offset, 'translatedLanguage[]': 'en',
+    const params = paramsFor({ limit: FEED_SIZE, offset,
       'includes[]': 'scanlation_group', 'order[volume]': 'asc', 'order[chapter]': 'asc',
       includeExternalUrl: '0' });
-    if (!await getSeries(id)) return null;
+    if (language !== 'all') params.set('translatedLanguage[]', language);
     const result = await upstream('/manga/' + id + '/feed?' + params);
     const seen = new Set();
     const items = (result?.data ?? []).map(chapterItem).filter(chapter => {
       if (!chapter) return false;
-      const key = chapter.number == null ? chapter.id : chapter.number;
+      const key = chapter.number == null ? chapter.id : chapter.language + ':' + chapter.number;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
     });
-    return { items, page, hasNext: offset + FEED_SIZE < Math.min(result?.total ?? 0, 10000) };
+    return { items, page, language, hasNext: offset + FEED_SIZE < Math.min(result?.total ?? 0, 10000) };
+  }
+
+  async function feed(id, url) {
+    const series = await getSeries(id);
+    if (!series) return null;
+    const page = pageNumber(url.searchParams.get('page'), 100);
+    const language = url.searchParams.get('lang');
+    const selected = language === 'all' || LANGUAGE.test(language ?? '') ? language : 'en';
+    let result = await feedPage(id, page, selected);
+    if (language === 'auto' && page === 1 && !result.items.length && !result.hasNext) {
+      result = await feedPage(id, page, 'all');
+    }
+    const loaded = result.items.map(row => row.language);
+    const complete = result.language === 'all' && page === 1 && !result.hasNext;
+    const languages = [...new Set(complete ? loaded : [...loaded, ...series.languages])];
+    return { ...result, languages };
   }
 
   async function readPage(id, index, ctx) {

@@ -9,8 +9,9 @@ ZukiManga is an installable reader and catalog for Android and desktop browsers.
 ## Reading and browsing
 
 - Browse each format separately. Search across series and comics, change the sort order, and page through the results.
-- Open MangaDex-hosted English chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. Choose paged or vertical scroll mode, switch between left-to-right and right-to-left controls, or jump to a page. In paged mode, use the arrow keys or swipe.
-- Import a CBZ or ZIP, or select multiple image files. Imports are sorted by filename and saved in browser storage for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
+- Open MangaDex-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. MangaDex shows English first when it has hosted chapters and offers a language selector for other editions.
+- Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
+- Choose paged or vertical scroll mode, switch between left-to-right and right-to-left controls, or jump to a page. In paged mode, use the arrow keys or swipe.
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources
@@ -18,12 +19,12 @@ ZukiManga is an installable reader and catalog for Android and desktop browsers.
 | Source | Used for |
 | --- | --- |
 | [Kitsu](https://kitsu.app/) | Live manga, manhwa, and manhua catalog, titles, covers, and descriptions |
-| [MangaDex](https://mangadex.org/) | Live title search, hosted English chapters, and translator credits |
+| [MangaDex](https://mangadex.org/) | Live title search, hosted chapters in available languages, and translator credits |
 | [Internet Archive](https://archive.org/details/comics) | Live comic listings marked public domain and available scans |
 | [Pepper&Carrot](https://www.peppercarrot.com/) | English webcomic episodes by David Revoy and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 | Your files | Offline CBZ, ZIP, JPEG, PNG, WebP, GIF, and AVIF reading |
 
-Kitsu provides metadata and uses matching MangaDex titles for in-app chapters. Some catalog entries have no English chapters hosted by a supported provider. The app has no account, tracking, or ads. Remote services receive catalog and cover requests and apply their own terms. The app has no access to files you have not selected.
+Kitsu provides metadata and uses matching MangaDex titles for in-app chapters. Some catalog entries have editions sold or hosted only by their publisher. Imported files stay on the current device. The app has no account, tracking, or ads. Remote services receive catalog and cover requests and apply their own terms.
 
 ## Install and use offline
 
