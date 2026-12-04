@@ -30,7 +30,32 @@ class ExtensionHostTest {
             val url = original.url
             val data: ByteArray
             val mime: String
-            if (url.host == "mangakatana.com") {
+            if (url.host == "www.mangaread.org" || url.host == "mangaread.org") {
+                if (url.encodedPath.endsWith(".png")) {
+                    data = context.assets.open("icons/icon-32.png").use { it.readBytes() }; mime = "image/png"
+                } else {
+                    val entries = listOf("2", "1.5", "1").joinToString("") { "<li class='wp-manga-chapter'><a href='https://www.mangaread.org/manga/native-story/chapter-$it/'>Chapter $it</a><span class='chapter-release-date'>01.12.2026</span></li>" }
+                    val details = "<div data-post-id='42' data-id='42' id='manga-chapters-holder'></div><div class='post-title'><h1>Native Manhwa</h1></div><div class='summary_image'><img src='https://www.mangaread.org/fixture/cover.png'></div><div class='genres-content'><a href='https://www.mangaread.org/manga-genre/manhwa/'>Manhwa</a></div><div class='description-summary'><div class='summary__content'><p>Native English fixture.</p></div></div><ul>$entries</ul>"
+                    val card = "<div class='c-tabs-item__content page-item-detail' data-post-id='42'><div class='post-title'><h3><a href='https://www.mangaread.org/manga/native-story/'>Native Manhwa</a></h3></div><div class='tab-thumb'><img src='https://www.mangaread.org/fixture/cover.png'></div></div>"
+                    val html = when {
+                        url.encodedPath.contains("chapter-") -> "<div class='reading-content'><div class='page-break'><img src='https://www.mangaread.org/fixture/1.png'></div><div class='page-break'><img src='https://www.mangaread.org/fixture/2.png'></div></div>"
+                        url.encodedPath.contains("ajax/chapters") -> "<ul>$entries</ul>"
+                        url.encodedPath.trim('/') == "manga" || url.encodedPath.contains("admin-ajax") || url.queryParameter("s") != null -> card
+                        else -> details
+                    }
+                    data = html.toByteArray(); mime = "text/html"
+                }
+            } else if (url.host == "mangahub.io" || url.encodedPath.endsWith("graphql")) {
+                val manga = JSONObject().put("title", "Native Manhwa").put("slug", "native-story").put("status", "completed")
+                    .put("image", "fixture/cover.png").put("author", "Fixture Author").put("artist", "Fixture Artist")
+                    .put("genres", "Manhwa").put("description", "Native English fixture.").put("alternativeTitle", "Native Manhwa")
+                    .put("chapters", JSONArray(listOf(1, 2).map { JSONObject().put("number", it).put("title", "Chapter $it").put("date", "2026-12-01T00:00:00.000Z") }))
+                val pages = JSONObject().put("p", "fixture/").put("i", JSONArray(listOf("1.png", "2.png"))).toString()
+                val result = JSONObject().put("search", JSONObject().put("rows", JSONArray().put(manga)))
+                    .put("manga", manga).put("chapter", JSONObject().put("pages", pages).put("mangaID", 42).put("number", 1))
+                    .put("genres", JSONArray().put(JSONObject().put("title", "Manhwa").put("slug", "manhwa").put("group", "Genre")))
+                data = JSONObject().put("data", result).toString().toByteArray(); mime = "application/json"
+            } else if (url.host == "mangakatana.com") {
                 val type = when { url.encodedPath.contains("manhwa") || url.queryParameter("include") == "manhwa" -> "manhwa"; url.encodedPath.contains("manhua") || url.queryParameter("include") == "manhua" -> "manhua"; else -> "manga" }
                 val id = "$type.42"
                 val format = type.replaceFirstChar { it.uppercase() }
@@ -58,7 +83,7 @@ class ExtensionHostTest {
             assertEquals(value, 200, response.statusCode)
             return value
         }
-        for (provider in listOf("katana", "pill", "weeb")) {
+        for (provider in listOf("katana", "pill", "weeb", "hub", "read")) {
             assertTrue(host.source(provider).javaClass.classLoader is DexClassLoader)
             val status = JSONObject(json("status?provider=$provider"))
             assertTrue(status.getBoolean("verified")); assertEquals("Keiyoushi extension", status.getString("engine"))
@@ -68,6 +93,7 @@ class ExtensionHostTest {
             assertEquals(1, found.getJSONArray("items").length())
             val item = JSONObject(json("item?provider=katana&id=$type.42"))
             assertEquals(type, item.getString("type"))
+            assertTrue(JSONObject(json("availability?provider=katana&id=$type.42")).getBoolean("readable"))
             assertEquals("Native English fixture.", item.getString("description"))
             val index = JSONArray(json("chapters?provider=katana&id=$type.42"))
             assertEquals(3, index.length())
@@ -86,6 +112,19 @@ class ExtensionHostTest {
         assertTrue(requests.any { it.contains("mangapill.com/search") })
         assertTrue(requests.any { it.contains("include=manhwa") })
         assertTrue(requests.any { it.contains("include=manhua") })
+
+        for (provider in listOf("hub", "read")) {
+            val found = JSONObject(json("search?provider=$provider&type=manhwa&q=Native"))
+            assertEquals(provider + ": " + requests.joinToString(), 1, found.getJSONArray("items").length())
+            val id = found.getJSONArray("items").getJSONObject(0).getString("id")
+            val proof = JSONObject(json("availability?provider=$provider&id=$id"))
+            assertTrue(provider + ": material probe", proof.getBoolean("readable"))
+            assertEquals("manhwa", proof.getJSONObject("series").getString("type"))
+            val chapters = proof.getJSONArray("chapters")
+            assertTrue(chapters.length() >= 2)
+            val chapterId = chapters.getJSONObject(chapters.length() - 1).getString("id")
+            assertEquals(2, JSONArray(json("pages?provider=$provider&id=$id&chapter=$chapterId")).length())
+        }
 
         val formats = listOf("manga", "manhwa", "manhua")
         val executor = Executors.newFixedThreadPool(formats.size)

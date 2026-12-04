@@ -1,3 +1,4 @@
+import { createReadableCatalog } from './reading-catalog.js';
 import { descriptionText, plainText } from './html-text.js';
 import { automaticSources, extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
@@ -129,7 +130,11 @@ export async function bundledCatalog({ provider, type, query = '', page = 1, siz
   return { ...indexPage(data[provider], { type, query, page, size, sort }), cached: true };
 }
 
+const readableCatalog = createReadableCatalog({ reader: sourceReader });
+export const cachedReadingCatalog = options => extraSourcesEnabled ? readableCatalog.cached({ ...options, ...(isExtraSource(options.provider) ? { providers: [options.provider] } : {}) }) : null;
+
 export async function searchSeries(options) {
+  if (extraSourcesEnabled) return readableCatalog.search(options, { onUpdate: options.onUpdate });
   const sources = extraSourcesEnabled ? automaticSources(options.type) : ['kitsu'];
   const responses = await Promise.allSettled([
     ...sources.map(provider => catalog({ ...options, provider })),
@@ -160,9 +165,9 @@ export function mergeReadingResults(items) {
   return merged;
 }
 
-export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
-  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort });
-  if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.search(provider, { type, query, page, sort });
+export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular', onUpdate }) {
+  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort, onUpdate });
+  if (isExtraSource(provider) && extraSourcesEnabled) return readableCatalog.search({ type, query, page, size, sort, providers: [provider] }, { onUpdate });
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
     return provider === 'kitsu'

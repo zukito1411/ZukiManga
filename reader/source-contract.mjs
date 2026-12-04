@@ -1,12 +1,20 @@
-import { chapterCoverage } from '../src/chapters.js';
+import { chapterCoverage, englishChapters } from '../src/chapters.js';
 
 export const webSources = {
   katana: { name: 'MangaKatana', url: 'https://mangakatana.com', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
   pill: { name: 'MangaPill', url: 'https://mangapill.com', formats: ['manga'], automatic: true },
+  hub: { name: 'MangaHub', url: 'https://mangahub.io', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
+  read: { name: 'MangaRead.org', url: 'https://www.mangaread.org', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
   weeb: { name: 'Weeb Central', url: 'https://weebcentral.com', formats: ['manga', 'manhwa', 'manhua'], automatic: false },
 };
 export const automaticSources = type => Object.keys(webSources).filter(id => webSources[id].automatic && (!type || webSources[id].formats.includes(type)));
 export function sourcePath(provider, id, chapter = false) {
+  if (provider === 'hub' || provider === 'read') {
+    if (!/^u[A-Za-z0-9_-]{1,2200}$/.test(id)) throw new Error('Invalid reading ID.');
+    const raw = atob(id.slice(1).replaceAll('-', '+').replaceAll('_', '/'));
+    if (!/^\/?[A-Za-z0-9][A-Za-z0-9%._/-]{0,1499}$/.test(raw) || raw.split('/').some(part => part === '..' || part === '.')) throw new Error('Invalid reading path.');
+    return raw;
+  }
   if (provider === 'katana') {
     const match = String(id).match(chapter ? /^([a-z0-9][a-z0-9.-]*\.\d+)\.(c\d+(?:\.\d+)?)$/i : /^([a-z0-9][a-z0-9.-]*\.\d+)$/i);
     if (match) return '/manga/' + match[1] + (chapter ? '/' + match[2] : '');
@@ -24,16 +32,41 @@ export const sourceChapterKey = (provider, seriesId, id) => `source-chapter:${pr
 function titleKey(value) { return String(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
 export function sameEdition(item, candidate) {
   const names = new Set([item.title, ...(item.aliases ?? [])].map(titleKey).filter(Boolean));
-  return (!item.type || item.type === candidate.type) && (!item.year || !candidate.year || item.year === candidate.year) &&
+  const variant = title => [...String(title).toLowerCase().matchAll(/full[- ]?colou?r|colou?red|webtoon|remake|reboot|one[- ]?shot/g)].map(value => value[0].replace(/[- ]/g, '')).sort().join(':');
+  return variant(item.title) === variant(candidate.title) && (!item.type || item.type === candidate.type) && (!item.year || !candidate.year || item.year === candidate.year) &&
     [candidate.title, ...(candidate.aliases ?? [])].some(name => names.has(titleKey(name)));
 }
-export function bestReadingSource(choices, expectedLast) {
-  const scored = choices.filter(choice => choice.chapters?.length).map(choice => {
-    const coverage = chapterCoverage(choice.chapters, expectedLast);
+export function rankReadingSources(choices, expectedLast) {
+  const valid = choices.filter(choice => choice.chapters?.length);
+  const latest = Math.max(Number(expectedLast) || 0, ...valid.map(choice => chapterCoverage(choice.chapters).lastAvailable ?? 0));
+  return valid.map(choice => {
+    const coverage = chapterCoverage(choice.chapters, latest || undefined);
     const missing = coverage.gaps.reduce((sum, gap) => sum + gap.to - gap.from + 1, 0) +
       Math.max(0, (coverage.expectedLast ?? 0) - (coverage.lastAvailable ?? 0));
-    return { ...choice, missing };
-  });
-  return scored.sort((a, b) => a.missing - b.missing || b.chapters.length - a.chapters.length)[0];
+    return { ...choice, missing, latest: coverage.lastAvailable ?? 0 };
+  }).sort((a, b) => a.missing - b.missing || b.latest - a.latest || b.chapters.length - a.chapters.length || a.series.key.localeCompare(b.series.key));
 }
+export const bestReadingSource = (choices, expectedLast) => rankReadingSources(choices, expectedLast)[0];
 
+export function combinedChapters(choices) {
+  const ordered = rankReadingSources(choices);
+  if (!ordered.length) return [];
+  // Season resets cannot safely be stitched across providers with different volume metadata.
+  const hasReset = rows => {
+    const volumes = new Map();
+    for (const row of rows) {
+      if (row.number == null || !row.volume) continue;
+      const previous = volumes.get(row.number);
+      if (previous && previous !== row.volume) return true;
+      volumes.set(row.number, row.volume);
+    }
+    return false;
+  };
+  if (ordered.some(choice => hasReset(choice.chapters))) return ordered[0].chapters;
+  const rows = new Map();
+  for (const choice of ordered) for (const row of choice.chapters) {
+    const id = row.number != null && row.number !== '' ? 'number:' + Number(row.number) : 'special:' + titleKey(row.title);
+    if (!rows.has(id)) rows.set(id, row);
+  }
+  return englishChapters([...rows.values()]);
+}

@@ -1,6 +1,6 @@
 # ZukiManga Android releases
 
-The APK bundles the UI, catalog snapshot, native source API and three pinned official Keiyoushi extension APKs. See [extension integration](extensions.md). MangaKatana and
+The APK bundles the UI, catalog snapshot, native source API and five pinned official Keiyoushi extension APKs. See [extension integration](extensions.md). MangaKatana and
 MangaPill requests use a fixed in-process WebView HTTPS handler. Chapter images stream through the same native handler. No HTTP listener,
 remote ZukiManga gateway, ChatGPT account, microG, Render or Cloudflare is needed.
 Internet and the manga providers are still required for online reading. This does

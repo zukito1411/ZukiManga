@@ -94,11 +94,13 @@ export function nextEnglishChapter(chapters, current) {
   return index >= 0 ? chapters[index + 1] : undefined;
 }
 
-export function matchingEnglishChapter(chapters, current) {
+export function matchingEnglishChapter(chapters, current, reference = []) {
   const number = numberKey(current.number);
   if (!/^\d+(?:\.\d+)?$/.test(number)) return undefined;
   const matches = chapters.filter(row => row.language === 'en' && numberKey(row.number) === number);
   const volume = numberKey(current.volume);
+  const reset = reference.some(row => numberKey(row.number) === number && row.volume && volume && numberKey(row.volume) !== volume);
+  if (reset && matches.some(row => !numberKey(row.volume))) return matches.find(row => numberKey(row.volume) === volume);
   if (matches.length === 1) return !volume || !numberKey(matches[0].volume) || numberKey(matches[0].volume) === volume ? matches[0] : undefined;
   const sameVolume = volume ? matches.filter(row => numberKey(row.volume) === volume) : [];
   return sameVolume.length === 1 ? sameVolume[0] : undefined;

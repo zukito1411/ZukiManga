@@ -55,6 +55,44 @@
       "sha256": "35bf8f15a6f724279bc75a5a0b6b7df8b0d5ea8b6dcbda1cee22d582cf034d4d",
       "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2",
       "provider": "weeb"
+    },
+    {
+      "package": "eu.kanade.tachiyomi.extension.en.mangahubio",
+      "name": "MangaHub",
+      "lib": "1.6",
+      "code": 106051,
+      "version": "1.6.51",
+      "url": "https://github.com/keiyoushi/extensions/releases/download/b4f9106-1/tachiyomi-en.mangahubio-v1.6.51.apk",
+      "sources": [
+        {
+          "id": "4758858684982406533",
+          "name": "MangaHub",
+          "lang": "en",
+          "baseUrl": "https://mangahub.io"
+        }
+      ],
+      "provider": "hub",
+      "sha256": "4c139f32ad60a10beda5196b0898e780c41ebe07aa65b2c71e2a2db0f49dfb30",
+      "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2"
+    },
+    {
+      "package": "eu.kanade.tachiyomi.extension.en.mangareadorg",
+      "name": "MangaRead.org",
+      "lib": "1.6",
+      "code": 106065,
+      "version": "1.6.65",
+      "url": "https://github.com/keiyoushi/extensions/releases/download/0793b1b/tachiyomi-en.mangareadorg-v1.6.65.apk",
+      "sources": [
+        {
+          "id": "2681651342533848540",
+          "name": "MangaRead.org",
+          "lang": "en",
+          "baseUrl": "https://www.mangaread.org"
+        }
+      ],
+      "provider": "read",
+      "sha256": "c984c00376575813738999fc53ab92a7b495960cb2d35a9e3e0eabdda9df82dc",
+      "certificateSha256": "9add655a78e96c4ec7a53ef89dccb557cb5d767489fac5e785d671a5a75d4da2"
     }
   ]
 }

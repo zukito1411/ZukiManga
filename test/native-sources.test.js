@@ -50,5 +50,34 @@ test('native page requests reject cross-title chapters and arbitrary image URLs'
 test('extension failures remain failures and unsupported formats do not create requests',async()=>{
  const {reader,calls}=fixture({reply:()=>Response.json({error:'Source verification required.'},{status:502})});
  assert.deepEqual(await reader.search('pill',{type:'manhwa'}),{items:[],total:0,hasNext:false});assert.equal(calls.length,0);
- await assert.rejects(reader.search('pill'),/Source verification required/);
+ await assert.rejects(reader.search('pill'),/Reading request unavailable/);
+});
+
+test('a failed chapter automatically opens the same English chapter from a verified backup', async () => {
+ const main = { ...title, id:'example.42', key:'katana:example.42', provider:'katana' };
+ const row = (item, n) => ({ id:item.provider === 'pill' ? `42-${n}.example-chapter-${n}` : `example.42.c${n}`, key:`source-chapter:${item.provider}:${item.id}:`+(item.provider === 'pill' ? `42-${n}.example-chapter-${n}` : `example.42.c${n}`), seriesKey:item.key, title:'Chapter '+n, number:String(n), language:'en', readable:true, pages:null });
+ const reader = createNativeSources({ base, retryDelay:0, fetcher: async value => {
+  const url = new URL(value), provider = url.searchParams.get('provider');
+  if (url.pathname.endsWith('/search')) return Response.json({ items:provider === 'pill' ? [title] : [], total:1, hasNext:false });
+  if (url.pathname.endsWith('/availability')) return provider === 'pill' ? Response.json({ readable:true, verifiedAt:Date.now(), series:title, chapters:[row(title,1),row(title,2)] }) : Response.json({ readable:false });
+  if (url.pathname.endsWith('/item')) return Response.json(provider === 'katana' ? main : title);
+  if (url.pathname.endsWith('/chapters')) return Response.json([row(main,1),row(main,2)]);
+  return provider === 'katana' ? Response.json({error:'Offline'},{status:502}) : Response.json([base+'image?provider=pill&url='+encodeURIComponent('https://cdn.readdetectiveconan.com/1.jpg')]);
+ }});
+ const result = await reader.chapter(row(main,1).key);
+ assert.equal(result.series.provider,'pill'); assert.equal(result.current.number,'1'); assert.equal(result.next.number,'2');
+ assert.ok(result.pages.every(url=>new URL(url).searchParams.get('provider')==='pill'));
+});
+
+test('saved chapter metadata can recover an old bookmark when its original provider is entirely offline', async () => {
+ const backup = title;
+ const reader = createNativeSources({ base, retryDelay:0, fetcher: async value => {
+  const url = new URL(value), provider = url.searchParams.get('provider');
+  if (provider === 'katana') return Response.json({ error:'Offline' }, { status:502 });
+  if (url.pathname.endsWith('/search')) return Response.json({items:provider === 'pill' ? [backup] : [],total:1,hasNext:false});
+  if (url.pathname.endsWith('/availability')) return Response.json({readable:true,verifiedAt:Date.now(),series:backup,chapters:[chapter(1),chapter(2)]});
+  return Response.json([base+'image?provider=pill&url='+encodeURIComponent('https://cdn.readdetectiveconan.com/1.jpg')]);
+ }});
+ const result = await reader.chapter('source-chapter:katana:example.42:example.42.c1',{hint:{type:'manga',title:'Example · Chapter 1'}});
+ assert.equal(result.series.provider,'pill');assert.equal(result.current.number,'1');
 });

@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.util.Base64
 import android.os.Build
 import android.webkit.WebResourceResponse
 import dalvik.system.DexClassLoader
@@ -18,6 +19,8 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.io.ByteArrayInputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -34,6 +37,8 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private val seeds = ConcurrentHashMap<String, SManga>()
     private val cache = ConcurrentHashMap<String, Snapshot>()
     private val guards = ConcurrentHashMap<String, Any>()
+    private data class PageSnapshot(val pages: List<Page>, val expires: Long)
+    private val pageCache = ConcurrentHashMap<String, PageSnapshot>()
     private val searchLocks = ConcurrentHashMap<String, Mutex>()
     private data class Snapshot(val manga: SManga, val chapters: List<SChapter>, val expires: Long)
 
@@ -95,6 +100,12 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     }
 
     private fun path(provider: String, id: String, chapter: Boolean = false): String = when (provider) {
+        "hub", "read" -> {
+            check(Regex("^u[A-Za-z0-9_-]{1,2200}$").matches(id)) { "Invalid reading ID." }
+            val decoded = String(Base64.decode(id.substring(1), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING), Charsets.UTF_8)
+            check(decoded.length in 1..1500 && Regex("^/?[A-Za-z0-9][A-Za-z0-9%._/-]*$").matches(decoded) && decoded.split('/').none { it == ".." || it == "." }) { "Invalid reading path." }
+            decoded
+        }
         "katana" -> {
             val regex = if (chapter) Regex("^([a-z0-9][a-z0-9.-]*\\.\\d+)\\.(c\\d+(?:\\.\\d+)?)$", RegexOption.IGNORE_CASE)
                 else Regex("^([a-z0-9][a-z0-9.-]*\\.\\d+)$", RegexOption.IGNORE_CASE)
@@ -112,6 +123,16 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         else -> error("Unknown source.")
     }
     private fun sourceId(provider: String, value: String, chapter: Boolean = false): String {
+        if (provider in listOf("hub", "read")) {
+            val uri = Uri.parse(value)
+            val raw = if (uri.isAbsolute) {
+                check(SourcePolicy.allows(value)) { "Unexpected reading URL." }
+                uri.encodedPath.orEmpty()
+            } else value
+            val encoded = "u" + Base64.encodeToString(raw.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+            path(provider, encoded, chapter)
+            return encoded
+        }
         val uri = Uri.parse(value)
         val parts = (uri.path ?: "").trim('/').split('/')
         val result = when (provider) {
@@ -154,10 +175,16 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private fun imageUrl(provider: String, url: String?) = url?.takeIf { SourcePolicy.allows(it) }?.let {
         "https://appassets.androidplatform.net/extensions/image?provider=" + provider + "&url=" + Uri.encode(it)
     }.orEmpty()
+    private fun aliases(manga: SManga): JSONArray {
+        val description = manga.description.orEmpty()
+        val marker = Regex("Alternative (?:Names|Titles)[:：]", RegexOption.IGNORE_CASE).find(description) ?: return JSONArray()
+        val value = description.substring(marker.range.last + 1).substringBefore("\n\n")
+        return JSONArray(value.split(Regex("[;\n]")).map { it.trim().trimStart('-', '*').trim() }.filter { it.isNotBlank() && it.length <= 200 }.take(20))
+    }
     private fun seriesJson(provider: String, manga: SManga, type: String? = null): JSONObject {
         val id = sourceId(provider, manga.url)
         return JSONObject().put("id", id).put("key", "$provider:$id").put("provider", provider)
-            .put("type", type ?: format(manga)).put("title", manga.title).put("aliases", JSONArray())
+            .put("type", type ?: format(manga)).put("title", manga.title).put("aliases", aliases(manga))
             .put("description", manga.description.orEmpty()).put("creator", manga.author.orEmpty())
             .put("year", "").put("cover", imageUrl(provider, manga.thumbnail_url)).put("language", "en")
             .put("url", source(provider).getMangaUrl(manga)).put("status", when(manga.status) {
@@ -173,11 +200,14 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
                 is Filter.TriState -> {
                     val name = filter.name.lowercase()
                     if (name in listOf("adult", "erotica", "hentai")) filter.state = Filter.TriState.STATE_EXCLUDE
-                    if (provider == "katana" && type != null && name in listOf("manhwa", "manhua"))
+                    if (provider in listOf("katana", "read", "hub") && type != null && name in listOf("manhwa", "manhua"))
                         filter.state = if (type == name) Filter.TriState.STATE_INCLUDE else Filter.TriState.STATE_EXCLUDE
                 }
+                is Filter.CheckBox -> if (filter.name.contains("hide", true) && filter.name.contains("nsfw", true)) filter.state = true
                 is Filter.Select<*> -> {
                     val desired = when {
+                        filter.name.contains("adult", true) -> "none"
+                        provider == "hub" && filter.name.contains("genre", true) && type != null -> type
                         filter.name.equals("Type", true) && provider == "pill" -> "manga"
                         filter.name.contains("sort", true) || filter.name.equals("Order by", true) -> when(sort) { "title" -> "alphabet"; "recent" -> "latest"; else -> "chapter" }
                         else -> null
@@ -209,10 +239,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             val id = sourceId(provider, manga.url)
             if (seeds.size > 500) seeds.clear()
             seeds["$provider:$id"] = manga
-            // Search results do not expose genres in the source API. Resolve details before classifying mixed-format sources.
-            val detailed = if (provider != "pill" && (query.isNotBlank() || type == null)) snapshot(provider, id).manga else manga
-            if (supported(detailed) && (type == null || provider == "pill" || (query.isBlank() || format(detailed) == type)))
-                items.put(seriesJson(provider, detailed, if (query.isBlank()) type else null))
+            items.put(seriesJson(provider, manga, type))
         }
         return JSONObject().put("items", items).put("total", (page - 1) * 15 + items.length()).put("hasNext", result.hasNextPage).put("estimated", true)
     }
@@ -229,6 +256,59 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         }
         return rows
     }
+    private fun pages(provider: String, chapter: SChapter, refresh: Boolean = false): List<Page> {
+        val key = provider + ":" + chapter.url + ":" + chapter.memo.toString()
+        pageCache[key]?.takeIf { !refresh && it.expires > System.currentTimeMillis() }?.let { return it.pages }
+        val result = runBlocking { withTimeout(45000) { source(provider).getPageList(chapter) } }
+        check(result.isNotEmpty() && result.size <= 1200) { "No readable chapter pages." }
+        val resolved = result.map { page ->
+            val url = page.imageUrl ?: runBlocking { source(provider).getImageUrl(page) }
+            check(SourcePolicy.allows(url)) { "Unsupported chapter image host." }
+            Page(page.index, page.url, url)
+        }
+        check(resolved.map { it.imageUrl }.distinct().size == resolved.size) { "Incomplete chapter manifest." }
+        if (pageCache.size >= 40) pageCache.keys.firstOrNull()?.let { pageCache.remove(it) }
+        pageCache[key] = PageSnapshot(resolved, System.currentTimeMillis() + 180000)
+        return resolved
+    }
+    private fun imagePrefix(stream: InputStream): ByteArray {
+        val prefix = ByteArray(16)
+        var count = 0
+        while (count < prefix.size) {
+            val read = stream.read(prefix, count, prefix.size - count)
+            if (read <= 0) break
+            count += read
+        }
+        return prefix.copyOf(count)
+    }
+    private fun imageMime(data: ByteArray): String? {
+        val bytes = data.map { it.toInt() and 255 }
+        return when {
+            bytes.size >= 3 && bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255 -> "image/jpeg"
+            bytes.size >= 8 && bytes.take(8) == listOf(137, 80, 78, 71, 13, 10, 26, 10) -> "image/png"
+            data.size >= 6 && String(data, 0, 3, Charsets.US_ASCII) == "GIF" -> "image/gif"
+            data.size >= 12 && String(data, 0, 4, Charsets.US_ASCII) == "RIFF" && String(data, 8, 4, Charsets.US_ASCII) == "WEBP" -> "image/webp"
+            data.size >= 12 && String(data, 4, 4, Charsets.US_ASCII) == "ftyp" && String(data, 8, 4, Charsets.US_ASCII) in listOf("avif", "avis") -> "image/avif"
+            else -> null
+        }
+    }
+    private fun imageIsReadable(provider: String, page: Page): Boolean = runBlocking {
+        source(provider).getImage(page).use { response ->
+            response.isSuccessful && response.body.byteStream().use { imageMime(imagePrefix(it)) != null }
+        }
+    }
+    private fun available(provider: String, id: String, title: String): JSONObject {
+        val data = snapshot(provider, id, title)
+        if (!supported(data.manga) || data.chapters.isEmpty()) return JSONObject().put("readable", false)
+        fun number(chapter: SChapter): Double = Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
+            .find(chapter.name)?.groupValues?.get(1)?.toDoubleOrNull() ?: chapter.chapter_number.takeIf { it >= 0 }?.toDouble() ?: Double.MAX_VALUE
+        val readable = data.chapters.sortedBy(::number).take(2).any { chapter ->
+            runCatching { imageIsReadable(provider, pages(provider, chapter).first()) }.getOrDefault(false)
+        }
+        if (!readable) return JSONObject().put("readable", false)
+        return JSONObject().put("series", seriesJson(provider, data.manga)).put("chapters", chaptersJson(provider, id, data))
+            .put("readable", true).put("verifiedAt", System.currentTimeMillis())
+    }
     fun handle(uri: Uri): WebResourceResponse = try {
         val provider = uri.getQueryParameter("provider") ?: error("Missing provider.")
         entry(provider)
@@ -238,6 +318,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             val result: Any = when(uri.path) {
                 "/extensions/status" -> JSONObject().put("name", source(provider).name).put("sourceId", source(provider).id.toString()).put("version", entry(provider).getString("version")).put("engine", "Keiyoushi extension").put("verified", true)
                 "/extensions/search" -> search(provider, uri)
+                "/extensions/availability" -> available(provider, id, uri.getQueryParameter("title").orEmpty())
                 "/extensions/item" -> {
                     val data = snapshot(provider, id, uri.getQueryParameter("title").orEmpty())
                     check(supported(data.manga)) { "This title is outside the supported catalog." }
@@ -248,11 +329,9 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
                     val chapterId = uri.getQueryParameter("chapter") ?: error("Missing chapter.")
                     val data = snapshot(provider, id)
                     val chapter = data.chapters.firstOrNull { sourceId(provider, it.url, true) == chapterId } ?: error("This source no longer lists the chapter.")
-                    val pages = runBlocking { withTimeout(60000) { source(provider).getPageList(chapter) } }
-                    check(pages.isNotEmpty() && pages.size <= 1200) { "The extension returned an empty or oversized page list." }
-                    val urls = pages.map { page -> imageUrl(provider, page.imageUrl ?: runBlocking { source(provider).getImageUrl(page) }) }
-                    check(urls.none { it.isBlank() } && urls.distinct().size == urls.size) { "The extension did not provide a complete image list." }
-                    JSONArray(urls)
+                    val material = pages(provider, chapter, uri.getQueryParameter("refresh") == "1")
+                    check(imageIsReadable(provider, material.first())) { "Chapter images are unavailable." }
+                    JSONArray(material.map { imageUrl(provider, it.imageUrl) })
                 }
                 else -> error("Unknown extension request.")
             }
@@ -266,10 +345,18 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         check(SourcePolicy.allows(url)) { "Unsupported image URL." }
         val response = runBlocking { source(provider).getImage(Page(0, imageUrl = url)) }
         val body = response.body
-        val stream = object : FilterInputStream(body.byteStream()) {
+        val buffered = BufferedInputStream(body.byteStream())
+        val mime = try {
+            check(response.isSuccessful) { "Image request unavailable." }
+            buffered.mark(16)
+            val detected = imageMime(imagePrefix(buffered)) ?: error("The response is not an image.")
+            buffered.reset()
+            detected
+        } catch (failure: Throwable) { response.close(); throw failure }
+        val stream = object : FilterInputStream(buffered) {
             override fun close() { try { super.close() } finally { response.close() } }
         }
-        return WebResourceResponse(body.contentType()?.let { "${it.type}/${it.subtype}" } ?: "application/octet-stream", null,
+        return WebResourceResponse(mime, null,
             response.code, "OK", mapOf("Cache-Control" to "no-store", "X-Content-Type-Options" to "nosniff"), stream)
     }
     private fun json(body: String, status: Int) = WebResourceResponse("application/json", "UTF-8", status, if(status == 200) "OK" else "Extension request failed",

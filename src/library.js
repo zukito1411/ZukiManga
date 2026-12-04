@@ -33,8 +33,8 @@ export function saveItem(item) {
 }
 
 export function rememberPage(item, index, count) {
-  const { key, id, type, provider, title, cover, year, seriesKey, feedPage, chapterLanguage, feedLanguage } = item;
-  library.progress[key] = { item: { key, id, type, provider, title, cover, year, seriesKey, feedPage, chapterLanguage, feedLanguage }, index, count, time: Date.now() };
+  const { key, id, type, provider, title, cover, year, seriesKey, editionKeys, feedPage, chapterLanguage, feedLanguage } = item;
+  library.progress[key] = { item: { key, id, type, provider, title, cover, year, seriesKey, editionKeys, feedPage, chapterLanguage, feedLanguage }, index, count, time: Date.now() };
   const oldest = Object.entries(library.progress).sort(([, a], [, b]) => b.time - a.time).slice(150);
   for (const [key] of oldest) delete library.progress[key];
   persist();

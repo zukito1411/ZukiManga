@@ -13,7 +13,7 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 - Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
 - Read every chapter in continuous vertical scroll. Pages keep their natural proportions, progress follows the visible page, and saved positions resume in scroll mode. Pages start at fit width; reading-size buttons enlarge them up to 200%, with native pinch zoom also available. The last page links to the next listed chapter; numbering gaps are explicit and offer another-source lookup.
 - Chapter lists fetch every available English source page before display. Chapters use numeric order, including decimal numbers and volume resets, and duplicate releases are merged across pages. Missing volume labels do not move later chapters ahead of earlier ones.
-- Android defaults to combined English reading providers: MangaKatana for manga, manhwa and manhua, MangaPill for manga. Exact editions are grouped with source choices. Missing chapters can be checked against other providers. Android keeps these reading catalogs separate from metadata-only listings and reports failed requests with Retry. Kitsu remains the browser title index. See [reading sources and coverage](docs/sources.md).
+- Android combines four automatic English reading providers. Titles appear only after a chapter index, opening page manifest and actual image bytes pass verification. Matching editions produce one card, selecting the strongest measured coverage and retaining backups internally. Missing chapters can be supplied by matching editions where numbering is unambiguous. Failed providers are retried internally with time limits and backoff; no provider error banners or Retry controls are shown. Kitsu remains the browser title index. See [reading sources and coverage](docs/sources.md).
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources
@@ -23,6 +23,8 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 | [Kitsu](https://kitsu.app/) | Live manga, manhwa, and manhua catalog, titles, covers, and descriptions |
 | [MangaKatana](https://mangakatana.com/) | Android English manga, manhwa and manhua catalogs, complete source indexes and page manifests |
 | [MangaPill](https://mangapill.com/) | Android English manga search, full chapter indexes and page images |
+| [MangaHub](https://mangahub.io/) | Additional English manga, manhwa and manhua reading provider |
+| [MangaRead.org](https://www.mangaread.org/) | Additional English manga, manhwa and manhua reading provider |
 | [Weeb Central](https://weebcentral.com/) | Optional Android English reading source; source verification may block requests |
 | [Internet Archive](https://archive.org/details/comics) | English comic listings marked public domain and available scans |
 | [Pepper&Carrot](https://www.peppercarrot.com/) | English webcomic episodes by David Revoy and contributors, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
@@ -47,7 +49,7 @@ Requires Node.js 22 or newer. No packages are required.
 
 The local site defaults to http://localhost:5173/. Set BASE_PATH=/ZukiManga/ to test the GitHub project path and PORT to change the port.
 
-The Android APK runs the official Keiyoushi MangaKatana, MangaPill and optional Weeb Central extension APKs through a bundled native compatibility engine. Package versions and checksums are pinned; the host verifies their signing certificate before loading them. See [extension integration](docs/extensions.md). No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
+The Android APK runs the official Keiyoushi MangaKatana, MangaPill, MangaHub, MangaRead.org and optional Weeb Central extension APKs through a bundled native compatibility engine. Package versions and checksums are pinned; the host verifies their signing certificate before loading them. See [extension integration](docs/extensions.md). No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
 
 MangaDex has been removed from search, discovery, chapter reading and native network access. Saved titles and previous progress remain on the device. Old chapter bookmarks open the title's current reading options, and associated imported chapters keep their original library keys. Page positions are not transferred between different scans.
 
