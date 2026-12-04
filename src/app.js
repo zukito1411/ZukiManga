@@ -7,6 +7,7 @@ import { matchingEnglishChapter, nextChapterGap } from './chapters.js';
 import { displayItem, isRetiredKey, retiredTitle } from './retired-sources.js';
 import { bestReadingSource, extraSourcesEnabled, isExtraSource, sourceReader, sameEdition, webSources } from './sources.js';
 import { readZoom, saveZoom } from './reader-layout.js';
+import { genres, selectedGenre } from './genres.js';
 
 const main = document.querySelector('#main');
 const dialog = document.querySelector('#dialog');
@@ -66,18 +67,20 @@ function parsePath() {
     query: (p.get('q') || '').slice(0, 150),
     source: ['kitsu', ...(extraSourcesEnabled ? ['all', ...Object.keys(webSources)] : [])].includes(source) ? source : defaultSource,
     sort: ['title', 'recent'].includes(p.get('sort')) ? p.get('sort') : 'popular',
+    genre: selectedGenre(p.get('genre')),
     comicPage: Math.min(10000, Math.max(1, Math.floor(Number(p.get('comics')) || 1))),
     feedPage: Math.min(100, Math.max(1, Math.floor(Number(p.get('feed')) || 1))),
   };
 }
 
 function listUrl(next = {}) {
-  const { kind, type, page, query, sort, source, comicPage } = { ...view, ...next };
+  const { kind, type, page, query, sort, source, comicPage, genre } = { ...view, ...next };
   const params = new URLSearchParams();
   if (query) params.set('q', query);
   if (page > 1) params.set('page', page);
   if (comicPage > 1 && kind === 'search') params.set('comics', comicPage);
   if (sort !== 'popular') params.set('sort', sort);
+  if (selectedGenre(genre) && (kind === 'search' || type !== 'comics')) params.set('genre', genre);
   if (source !== defaultSource) params.set('source', source);
   const path = kind === 'search' ? '#/search' : '#/browse/' + type;
   return path + (params.size ? '?' + params : '');
@@ -130,7 +133,7 @@ function chrome() {
 
 function categoryTabs(selected = '') {
   return `<nav class="category-tabs" aria-label="Catalog categories">${Object.entries(formats).map(([id, name]) =>
-    `<a class="category-tab${id === selected ? ' active' : ''}" href="#/browse/${id}" ${id === selected ? 'aria-current="page"' : ''}>${icon(id, 18)}${name}</a>`).join('')}</nav>`;
+    `<a class="category-tab${id === selected ? ' active' : ''}" href="${esc(listUrl({ kind: 'browse', type: id, query: '', page: 1, comicPage: 1, source: defaultSource }))}" ${id === selected ? 'aria-current="page"' : ''}>${icon(id, 18)}${name}</a>`).join('')}</nav>`;
 }
 
 function cover(item, cls = '') {
@@ -229,8 +232,11 @@ async function discover(ticket) {
   }));
 }
 
-function controls() {
+function controls(showGenres = true) {
   return `<div class="catalog-controls">
+    ${extraSourcesEnabled && showGenres ? `<label>Genre <select data-filter="genre" aria-label="Genre">
+      <option value="">All genres</option>${Object.entries(genres).map(([id, name]) => `<option value="${id}" ${view.genre === id ? 'selected' : ''}>${name}</option>`).join('')}
+    </select></label>` : ''}
     <label>Sort <select data-filter="sort">
       <option value="popular">${view.query ? 'Relevance' : 'Popular'}</option>
       <option value="recent" ${view.sort === 'recent' ? 'selected' : ''}>Newest</option>
@@ -261,18 +267,18 @@ async function resultSection(element, options, ticket, pageKey) {
 }
 
 async function browse(ticket) {
-  const { type, page, sort, source } = view;
+  const { type, page, sort, source, genre } = view;
   const provider = type === 'comics' ? 'archive' : source;
   main.innerHTML = `<div class="page-head"><h1>${formats[type]}</h1>
     <p>${type === 'comics' ? 'Browse and read digitized public-domain comics.' : 'Browse series and read available chapters in ZukiManga.'}</p></div>
     ${categoryTabs(type)}${controls(provider !== 'archive')}
     ${type === 'comics' && page === 1 ? `<a class="featured-series" href="${titleUrl(pepperSeries.key)}"><img src="${pepperSeries.cover}" alt="" loading="lazy"><div><span>Open webcomic</span><strong>Pepper &amp; Carrot</strong><small>Read episodes in ZukiManga</small></div>${icon('arrow')}</a>` : ''}
     <div id="results">${skeleton(12)}</div>`;
-  await resultSection(main.querySelector('#results'), { type, page, provider, sort }, ticket);
+  await resultSection(main.querySelector('#results'), { type, page, provider, sort, ...(type !== 'comics' ? { genre } : {}) }, ticket);
 }
 
 async function search(ticket) {
-  const { query, page, comicPage, sort, source } = view;
+  const { query, page, comicPage, sort, source, genre } = view;
   main.innerHTML = `<div class="page-head"><h1>Search</h1><p>Search manga, manhwa, manhua, and classic comics by title.</p></div>
     <form class="query-form" role="search" data-search>
       <label class="sr-only" for="query">Title</label><input id="query" name="q" type="search" autocomplete="off" maxlength="150" value="${esc(query)}" placeholder="Enter a title…">
@@ -283,7 +289,7 @@ async function search(ticket) {
       state('search', 'Find a title', 'Enter a title above or explore the catalog.', link('#/browse/manga', 'Browse manga', 'arrow', 'button secondary'))}`;
   if (!query) return;
   await Promise.all([
-    resultSection(main.querySelector('#series-results'), { provider: source, query, page, sort }, ticket),
+    resultSection(main.querySelector('#series-results'), { provider: source, query, page, sort, genre }, ticket),
     resultSection(main.querySelector('#comic-results'), { provider: 'archive', query, page: comicPage, sort }, ticket, 'comics'),
   ]);
 }
@@ -636,7 +642,7 @@ document.addEventListener('submit', event => {
   if (!event.target.matches('[data-search]')) return;
   event.preventDefault();
   const query = String(new FormData(event.target).get('q') ?? '').trim().slice(0, 150);
-  location.hash = '#/search' + (query ? '?q=' + encode(query) : '');
+  location.hash = listUrl({ kind: 'search', query, page: 1, comicPage: 1, source: defaultSource });
 });
 
 document.addEventListener('change', event => {

@@ -165,9 +165,9 @@ export function mergeReadingResults(items) {
   return merged;
 }
 
-export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular', onUpdate }) {
-  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort, onUpdate });
-  if (isExtraSource(provider) && extraSourcesEnabled) return readableCatalog.search({ type, query, page, size, sort, providers: [provider] }, { onUpdate });
+export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular', genre = '', onUpdate }) {
+  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort, genre, onUpdate });
+  if (isExtraSource(provider) && extraSourcesEnabled) return readableCatalog.search({ type, query, page, size, sort, genre, providers: [provider] }, { onUpdate });
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
     return provider === 'kitsu'
@@ -187,7 +187,7 @@ async function kitsuPage({ type, query, page, size, sort }) {
   if (!query && sort === 'popular') params.set('sort', 'popularityRank');
   const data = await cached(KITSU + '?' + params);
   const total = Number(data.meta?.count ?? 0);
-  return { items: data.data.map(kitsuItem).filter(Boolean), total, hasNext: Boolean(data.links?.next) || page * size < total };
+  return { items: data.data.map(kitsuItem).filter(item => item && (!type || item.type === type)), total, hasNext: Boolean(data.links?.next) || page * size < total };
 }
 
 export function archiveSearchUrl({ query = '', page = 1, size = 15, sort = 'popular' } = {}) {

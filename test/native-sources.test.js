@@ -81,3 +81,15 @@ test('saved chapter metadata can recover an old bookmark when its original provi
  const result = await reader.chapter('source-chapter:katana:example.42:example.42.c1',{hint:{type:'manga',title:'Example · Chapter 1'}});
  assert.equal(result.series.provider,'pill');assert.equal(result.current.number,'1');
 });
+
+test('title resolution refuses latest-only indexes and cannot silently lose a previously known ending', async () => {
+ for (const numbers of [[98, 99, 100], [1, 3], [1, 2]]) {
+  const reader = createNativeSources({ base, retryDelay:0, fetcher: async value => {
+   const url = new URL(value);
+   if (url.pathname.endsWith('/search')) return Response.json({items:[],total:0,hasNext:false});
+   return Response.json({readable:true,verifiedAt:Date.now(),series:title,chapters:numbers.map(chapter)});
+  }});
+  const original = { ...title, chapterCoverage: { lastAvailable: 3 } };
+  await assert.rejects(reader.resolve(original), /continuous English chapter/);
+ }
+});

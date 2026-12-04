@@ -60,10 +60,13 @@ class ExtensionHostTest {
                 val id = "$type.42"
                 val format = type.replaceFirstChar { it.uppercase() }
                 val chapter = url.encodedPath.contains("/c")
-                val table = listOf("2", "1.5", "1").joinToString("") { "<tr><td class='chapter'><a href='https://mangakatana.com/manga/$id/c$it'>Chapter $it</a></td><td class='update_time'>Dec-01-2026</td></tr>" }
-                val details = "<div class='media'><div class='cover'><img src='/imgs/42.jpg'></div><div class='info'><h1 class='heading'>Native $format</h1><div class='genres'><a>$format</a></div><div class='summary'><p>Native English fixture.</p></div><div class='value status'>Completed</div></div></div><table>$table</table>"
+                val storyId = if (url.encodedPath.contains("broken-middle")) "broken-middle.42" else id
+                val chapterNumbers = if (storyId == "broken-middle.42") listOf("3", "2", "1") else listOf("2", "1.5", "1")
+                val table = chapterNumbers.joinToString("") { "<tr><td class='chapter'><a href='https://mangakatana.com/manga/$storyId/c$it'>Chapter $it</a></td><td class='update_time'>Dec-01-2026</td></tr>" }
+                val formatTag = if (url.encodedPath.contains("unknown")) "" else "<a>$format</a>"
+                val details = "<div class='media'><div class='cover'><img src='/imgs/42.jpg'></div><div class='info'><h1 class='heading'>Native $format</h1><div class='genres'>$formatTag<a>Action</a><a>Slice of Life</a></div><div class='summary'><p>Native English fixture.</p></div><div class='value status'>Completed</div></div></div><table>$table</table>"
                 val catalog = "<div id='book_list'><div class='item'><div class='text'><h3><a href='https://mangakatana.com/manga/$id'>Native $format</a></h3></div><img src='/imgs/42.jpg'></div></div>"
-                val html = when { chapter -> "<script>var imgs=['https://i1.mangakatana.com/fixture/1.jpg','https://i1.mangakatana.com/fixture/2.jpg'];reader.attr('data-src',imgs[i]);</script>"; url.encodedPath.contains("/page/") -> catalog; else -> details }
+                val html = when { url.encodedPath.endsWith("broken-middle.42/c2") -> "<p>No material</p>"; chapter -> "<script>var imgs=['https://i1.mangakatana.com/fixture/1.jpg','https://i1.mangakatana.com/fixture/2.jpg'];reader.attr('data-src',imgs[i]);</script>"; url.encodedPath.contains("/page/") -> catalog; else -> details }
                 data = html.toByteArray(); mime = "text/html"
             } else if (url.host == "mangapill.com") {
                 val chapters = listOf("2", "1.5", "1").joinToString("") { "<a href='/chapters/42-${it.replace(".", "")}/native-manga-chapter-$it'>Chapter $it</a>" }
@@ -94,6 +97,8 @@ class ExtensionHostTest {
             val item = JSONObject(json("item?provider=katana&id=$type.42"))
             assertEquals(type, item.getString("type"))
             assertTrue(JSONObject(json("availability?provider=katana&id=$type.42")).getBoolean("readable"))
+            assertTrue(item.getJSONArray("genres").toString().contains("Slice of Life"))
+            assertTrue(requests.any { it.contains("/manga/$type.42/c2") })
             assertEquals("Native English fixture.", item.getString("description"))
             val index = JSONArray(json("chapters?provider=katana&id=$type.42"))
             assertEquals(3, index.length())
@@ -112,6 +117,14 @@ class ExtensionHostTest {
         assertTrue(requests.any { it.contains("mangapill.com/search") })
         assertTrue(requests.any { it.contains("include=manhwa") })
         assertTrue(requests.any { it.contains("include=manhua") })
+        json("search?provider=katana&type=manhwa&genre=action")
+        assertTrue(requests.any { Uri.parse(it).getQueryParameter("include")?.split('_')?.containsAll(listOf("action", "manhwa")) == true })
+        val previousRequests = requests.size
+        json("search?provider=katana&type=manhwa&genre=romance")
+        val included = requests.drop(previousRequests).mapNotNull { Uri.parse(it).getQueryParameter("include") }.flatMap { it.split('_') }
+        assertTrue(included.contains("romance")); assertFalse(included.contains("action"))
+        assertFalse(JSONObject(json("availability?provider=katana&id=unknown.42")).getBoolean("readable"))
+        assertFalse(JSONObject(json("availability?provider=katana&id=broken-middle.42")).getBoolean("readable"))
 
         for (provider in listOf("hub", "read")) {
             val found = JSONObject(json("search?provider=$provider&type=manhwa&q=Native"))

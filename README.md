@@ -8,12 +8,12 @@ ZukiManga is an Android manga reader with a browser version. The APK bundles the
 
 ## Reading and browsing
 
-- Browse each format separately. Search across series and comics, change the sort order, and page through the results.
+- Browse each format separately. Android genre filters include Action, Adventure, Slice of Life and other common genres in Browse and Search. The selection stays active across results pages and category changes.
 - Open English source-hosted chapters, available Internet Archive scans, and Pepper&Carrot episodes in the app. Hosted chapters are English only. The language selector and automatic fallback to other translations are removed.
 - Import a CBZ or ZIP, or select multiple image files. On any catalog title, **Import chapters** adds the files to that title for offline reading. Multi-part, encrypted, and ZIP64 archives are unsupported.
 - Read every chapter in continuous vertical scroll. Pages keep their natural proportions, progress follows the visible page, and saved positions resume in scroll mode. Pages start at fit width; reading-size buttons enlarge them up to 200%, with native pinch zoom also available. The last page links to the next listed chapter; numbering gaps are explicit and offer another-source lookup.
 - Chapter lists fetch every available English source page before display. Chapters use numeric order, including decimal numbers and volume resets, and duplicate releases are merged across pages. Missing volume labels do not move later chapters ahead of earlier ones.
-- Android combines four automatic English reading providers. Titles appear only after a chapter index, opening page manifest and actual image bytes pass verification. Matching editions produce one card, selecting the strongest measured coverage and retaining backups internally. Missing chapters can be supplied by matching editions where numbering is unambiguous. Failed providers are retried internally with time limits and backoff; no provider error banners or Retry controls are shown. Kitsu remains the browser title index. See [reading sources and coverage](docs/sources.md).
+- Android combines four automatic English reading providers. Before a title appears, its entire fetched English index must cover chapter 1 through the latest observed chapter without missing main numbers or earlier volumes. Latest-only and gapped indexes stay hidden; compatible editions can supply complementary chapters. Opening, middle and final manifests and their first/last image bytes are probed. Category membership comes from explicit details or an applied source category filter; unclear formats stay hidden. Backups, time limits and recovery stay internal. Kitsu remains the browser title index. See [reading sources and coverage](docs/sources.md).
 - Save a series to your library. Reading positions and preferences are kept on the current device.
 
 ## Sources

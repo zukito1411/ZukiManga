@@ -35,6 +35,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private val lock by lazy { JSONObject(context.assets.open("extensions/lock.json").bufferedReader().use { it.readText() }) }
     private val loaded = ConcurrentHashMap<String, HttpSource>()
     private val seeds = ConcurrentHashMap<String, SManga>()
+    private val formatHints = ConcurrentHashMap<String, String>()
     private val cache = ConcurrentHashMap<String, Snapshot>()
     private val guards = ConcurrentHashMap<String, Any>()
     private data class PageSnapshot(val pages: List<Page>, val expires: Long)
@@ -166,10 +167,17 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             return result
         }
     }
-    private fun format(manga: SManga) = when {
-        manga.genre?.contains("manhwa", true) == true -> "manhwa"
-        manga.genre?.contains("manhua", true) == true -> "manhua"
-        else -> "manga"
+    private fun format(provider: String, manga: SManga): String {
+        val tags = manga.getGenres().orEmpty().map { it.trim().lowercase() }.toSet()
+        val korean = tags.any { it in listOf("manhwa", "korean", "south korean") }
+        val chinese = tags.any { it in listOf("manhua", "chinese") }
+        if (korean && chinese) return ""
+        if (korean) return "manhwa"
+        if (chinese) return "manhua"
+        if (tags.any { it in listOf("manga", "japanese") }) return "manga"
+        // Search filters can establish a format when the details omit it.
+        // A requested tab by itself never establishes the title's format.
+        return formatHints["$provider:${sourceId(provider, manga.url)}"].orEmpty()
     }
     private fun supported(manga: SManga) = manga.getGenres().orEmpty().none { it.lowercase() in listOf("adult", "hentai", "erotica") }
     private fun imageUrl(provider: String, url: String?) = url?.takeIf { SourcePolicy.allows(it) }?.let {
@@ -184,7 +192,8 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private fun seriesJson(provider: String, manga: SManga, type: String? = null): JSONObject {
         val id = sourceId(provider, manga.url)
         return JSONObject().put("id", id).put("key", "$provider:$id").put("provider", provider)
-            .put("type", type ?: format(manga)).put("title", manga.title).put("aliases", aliases(manga))
+            .put("type", type ?: format(provider, manga)).put("title", manga.title).put("aliases", aliases(manga))
+            .put("genres", JSONArray(manga.getGenres().orEmpty()))
             .put("description", manga.description.orEmpty()).put("creator", manga.author.orEmpty())
             .put("year", "").put("cover", imageUrl(provider, manga.thumbnail_url)).put("language", "en")
             .put("url", source(provider).getMangaUrl(manga)).put("status", when(manga.status) {
@@ -192,33 +201,52 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
                 SManga.ON_HIATUS -> "Hiatus"; SManga.CANCELLED -> "Canceled"; else -> ""
             })
     }
-    private fun filters(provider: String, type: String?, sort: String): FilterList {
+    private fun genreKey(value: String) = when (val key = value.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')) {
+        "school" -> "school-life"; "science-fiction", "scifi" -> "sci-fi"; else -> key
+    }
+    private fun filters(provider: String, type: String?, genre: String, sort: String): Pair<FilterList, String?> {
         val list = source(provider).getFilterList()
+        var confirmedType: String? = null
+        val excludedFormats = mutableSetOf<String>()
         fun adjust(filter: Filter<*>) {
             when(filter) {
                 is Filter.Group<*> -> filter.state.filterIsInstance<Filter<*>>().forEach(::adjust)
                 is Filter.TriState -> {
+                    filter.state = Filter.TriState.STATE_IGNORE
                     val name = filter.name.lowercase()
                     if (name in listOf("adult", "erotica", "hentai")) filter.state = Filter.TriState.STATE_EXCLUDE
-                    if (provider in listOf("katana", "read", "hub") && type != null && name in listOf("manhwa", "manhua"))
+                    if (provider in listOf("katana", "read", "hub") && type != null && name in listOf("manhwa", "manhua")) {
                         filter.state = if (type == name) Filter.TriState.STATE_INCLUDE else Filter.TriState.STATE_EXCLUDE
+                        if (filter.state == Filter.TriState.STATE_EXCLUDE) excludedFormats.add(name)
+                    }
+                    if (genre.isNotBlank() && genreKey(filter.name) == genre) filter.state = Filter.TriState.STATE_INCLUDE
                 }
-                is Filter.CheckBox -> if (filter.name.contains("hide", true) && filter.name.contains("nsfw", true)) filter.state = true
+                is Filter.CheckBox -> {
+                    filter.state = false
+                    if (filter.name.contains("hide", true) && filter.name.contains("nsfw", true)) filter.state = true
+                    if (genre.isNotBlank() && genreKey(filter.name) == genre) filter.state = true
+                }
                 is Filter.Select<*> -> {
+                    filter.state = 0
                     val desired = when {
                         filter.name.contains("adult", true) -> "none"
-                        provider == "hub" && filter.name.contains("genre", true) && type != null -> type
+                        provider == "hub" && filter.name.contains("genre", true) -> type ?: genre.takeIf { it.isNotBlank() }
                         filter.name.equals("Type", true) && provider == "pill" -> "manga"
-                        filter.name.contains("sort", true) || filter.name.equals("Order by", true) -> when(sort) { "title" -> "alphabet"; "recent" -> "latest"; else -> "chapter" }
+                        filter.name.contains("sort", true) || filter.name.equals("Order by", true) || filter.name.equals("Order", true) -> when(sort) { "title" -> "alphabet"; "recent" -> "latest"; else -> if (provider == "katana") "chapters" else "popular" }
                         else -> null
                     }
-                    desired?.let { word -> filter.values.indexOfFirst { it.toString().contains(word, true) }.takeIf { it >= 0 }?.let { filter.state = it } }
+                    desired?.let { word -> filter.values.indexOfFirst { genreKey(it.toString()) == genreKey(word) || it.toString().contains(word, true) || word == "alphabet" && it.toString() == "A-Z" }.takeIf { it >= 0 }?.let {
+                        filter.state = it
+                        if (provider == "pill" && filter.name.equals("Type", true)) confirmedType = "manga"
+                        if (provider == "hub" && filter.name.contains("genre", true) && word == type) confirmedType = type
+                    } }
                 }
                 else -> {}
             }
         }
         list.forEach(::adjust)
-        return list
+        if (provider == "katana" && type == "manga" && excludedFormats.containsAll(listOf("manhwa", "manhua"))) confirmedType = "manga"
+        return list to confirmedType
     }
     private fun search(provider: String, uri: Uri): JSONObject {
         val type = uri.getQueryParameter("type")?.takeIf { it in listOf("manga", "manhwa", "manhua") }
@@ -226,29 +254,39 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         val page = uri.getQueryParameter("page")?.toIntOrNull()?.coerceIn(1, 10000) ?: 1
         val query = uri.getQueryParameter("q").orEmpty().take(150)
         val sort = uri.getQueryParameter("sort") ?: "popular"
+        val genre = uri.getQueryParameter("genre").orEmpty().take(40)
+        var confirmedType: String? = null
         val result = runBlocking {
             withTimeout(60000) {
                 // Extensions can reuse mutable filters across catalog requests.
                 searchLocks.computeIfAbsent(provider) { Mutex() }.withLock {
-                    source(provider).getSearchManga(page, query, filters(provider, type, sort))
+                    val (filters, filteredType) = filters(provider, type, genre, sort)
+                    // MangaKatana ignores its category filters during text search.
+                    confirmedType = filteredType?.takeUnless { provider == "katana" && query.isNotBlank() }
+                    source(provider).getSearchManga(page, query, filters)
                 }
             }
         }
         val items = JSONArray()
         for (manga in result.mangas) {
             val id = sourceId(provider, manga.url)
-            if (seeds.size > 500) seeds.clear()
+            if (seeds.size > 500) { seeds.clear(); formatHints.clear() }
             seeds["$provider:$id"] = manga
-            items.put(seriesJson(provider, manga, type))
+            confirmedType?.let { formatHints["$provider:$id"] = it }
+            items.put(seriesJson(provider, manga, type ?: confirmedType ?: format(provider, manga).ifBlank { "manga" }))
         }
         return JSONObject().put("items", items).put("total", (page - 1) * 15 + items.length()).put("hasNext", result.hasNextPage).put("estimated", true)
     }
+    private fun chapterNumber(provider: String, chapter: SChapter): String? =
+        Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(chapter.name)?.groupValues?.get(1)
+            ?: Regex("^\\s*(\\d+(?:\\.\\d+)?)\\s*$").find(chapter.name)?.groupValues?.get(1)
+            ?: (if (provider == "katana") Regex("\\.c(\\d+(?:\\.\\d+)?)$").find(sourceId(provider, chapter.url, true))?.groupValues?.get(1) else null)
+            ?: chapter.chapter_number.takeIf { it.isFinite() && it >= 0 }?.let { java.math.BigDecimal(it.toString()).stripTrailingZeros().toPlainString() }
     private fun chaptersJson(provider: String, id: String, snapshot: Snapshot): JSONArray {
         val rows = JSONArray()
         for (chapter in snapshot.chapters) {
             val cid = sourceId(provider, chapter.url, true)
-            val number = Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(chapter.name)?.groupValues?.get(1)
-                ?: if (provider == "katana") Regex("\\.c(\\d+(?:\\.\\d+)?)$").find(cid)?.groupValues?.get(1) else null
+            val number = chapterNumber(provider, chapter)
             val volume = Regex("\\b(?:season|s|volume|vol\\.?)\\s*(\\d+)", RegexOption.IGNORE_CASE).find(chapter.name)?.groupValues?.get(1).orEmpty()
             rows.put(JSONObject().put("id", cid).put("key", "source-chapter:$provider:$id:$cid").put("seriesKey", "$provider:$id")
                 .put("title", chapter.name).put("number", number ?: JSONObject.NULL).put("volume", volume)
@@ -299,11 +337,16 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     }
     private fun available(provider: String, id: String, title: String): JSONObject {
         val data = snapshot(provider, id, title)
-        if (!supported(data.manga) || data.chapters.isEmpty()) return JSONObject().put("readable", false)
-        fun number(chapter: SChapter): Double = Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE)
-            .find(chapter.name)?.groupValues?.get(1)?.toDoubleOrNull() ?: chapter.chapter_number.takeIf { it >= 0 }?.toDouble() ?: Double.MAX_VALUE
-        val readable = data.chapters.sortedBy(::number).take(2).any { chapter ->
-            runCatching { imageIsReadable(provider, pages(provider, chapter).first()) }.getOrDefault(false)
+        if (!supported(data.manga) || data.chapters.isEmpty() || format(provider, data.manga).isBlank()) return JSONObject().put("readable", false)
+        val ordered = data.chapters.sortedBy { chapterNumber(provider, it)?.toDoubleOrNull() ?: Double.MAX_VALUE }
+        // Inspect the opening, middle and ending manifests, including both image boundaries.
+        // The UI checks every index entry for continuity before publishing the title.
+        val probes = listOf(ordered.first(), ordered[ordered.size / 2], ordered.last()).distinctBy { it.url }
+        val readable = probes.all { chapter ->
+            runCatching {
+                val material = pages(provider, chapter)
+                listOf(material.first(), material.last()).distinctBy { it.imageUrl }.all { imageIsReadable(provider, it) }
+            }.getOrDefault(false)
         }
         if (!readable) return JSONObject().put("readable", false)
         return JSONObject().put("series", seriesJson(provider, data.manga)).put("chapters", chaptersJson(provider, id, data))

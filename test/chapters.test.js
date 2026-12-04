@@ -48,9 +48,28 @@ test('coverage distinguishes missing opening chapters, internal gaps, and an unp
   assert.deepEqual(coverage.gaps, [{ volume: '', from: 1, to: 1 }, { volume: '', from: 3, to: 3 }]);
   assert.equal(coverage.lastAvailable, 4);
   assert.equal(coverage.expectedLast, 8);
-  const reset = chapterCoverage([chapter('ten', '10'), chapter('one', '1', '2')]);
+  const reset = chapterCoverage([chapter('first', '1'), chapter('ten', '10'), chapter('one', '1', '2')]);
   assert.equal(reset.lastAvailable, 1);
   assert.deepEqual(chapterCoverage([chapter('special', null)]).lastAvailable, null);
+});
+
+test('a complete index must start at chapter 1 and cover every main chapter through the latest known chapter', () => {
+  for (const numbers of [[99, 100], [1, 3], [1, 2, 4, 4.5], [0, 0.5], [1.5, 2]]) {
+    assert.equal(chapterCoverage(numbers.map(n => chapter('c' + n, String(n)))).complete, false, numbers.join(','));
+  }
+  const complete = [chapter('three', '3'), chapter('extra', '1.5'), chapter('one', '1'), chapter('two', '2')];
+  assert.equal(chapterCoverage(complete).complete, true);
+  assert.equal(chapterCoverage(complete, 4).complete, false);
+  assert.equal(chapterCoverage([...complete, { ...chapter('unknown', null), title: 'Unreadable chapter number' }]).complete, false);
+  assert.equal(chapterCoverage([...complete, { ...chapter('extra', null), title: 'Bonus story' }]).complete, true);
+});
+
+test('volume resets must include earlier volumes and chapter 1 in every volume', () => {
+  const rows = [chapter('v1c1', '1'), chapter('v1c2', '2'), chapter('v2c1', '1', '2'), chapter('v2c2', '2', '2')];
+  assert.equal(chapterCoverage(rows).complete, true);
+  assert.equal(chapterCoverage(rows.filter(row => row.id !== 'v2c1')).complete, false);
+  assert.equal(chapterCoverage(rows.filter(row => row.volume === '2')).complete, false);
+  assert.equal(chapterCoverage(rows.map(row => row.volume === '2' ? { ...row, volume: '3' } : row)).complete, false);
 });
 
 test('missing volume metadata cannot put chapter 3 ahead of chapter 1 or create a false gap', () => {

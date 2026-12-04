@@ -43,28 +43,48 @@ export function englishChapters(chapters) {
 export function chapterCoverage(chapters, expectedLastChapter) {
   const resets = volumeResets(chapters);
   const volumes = new Map();
+  let unresolved = 0;
   for (const chapter of chapters) {
     const number = Number(chapter.number);
-    if (!/^\d+(?:\.\d+)?$/.test(chapter.number ?? '') || !Number.isInteger(number)) continue;
-    const volume = resets ? String(chapter.volume ?? '') : '';
+    if (!/^\d+(?:\.\d+)?$/.test(chapter.number ?? '') || !Number.isFinite(number)) {
+      if (!/\b(?:extra|special|bonus|prologue|epilogue|omake|side story)\b/i.test(chapter.title ?? '')) unresolved++;
+      continue;
+    }
+    const volume = resets ? numberKey(chapter.volume) : '';
     if (!volumes.has(volume)) volumes.set(volume, new Set());
     volumes.get(volume).add(number);
   }
   const gaps = [];
-  let previousLast = 0;
+  const volumeGaps = [];
+  const namedVolumes = [...new Set(chapters.map(row => row.volume).filter(value => /^\d+$/.test(value ?? '')).map(Number))];
+  const firstVolume = namedVolumes.filter(value => value >= 1).sort((a, b) => a - b)[0];
+  if (!resets && firstVolume > 1) volumeGaps.push({ from: 1, to: firstVolume - 1 });
+  let previousVolume = 0, lastAvailable = null;
   for (const [volume, values] of [...volumes].sort(([a], [b]) => natural.compare(a, b))) {
-    const numbers = [...values].sort((a, b) => a - b);
-    if (numbers[0] > previousLast + 1) gaps.push({ volume, from: previousLast + 1, to: numbers[0] - 1 });
-    for (let i = 1; i < numbers.length; i++) {
-      if (numbers[i] - numbers[i - 1] > 1) gaps.push({ volume, from: numbers[i - 1] + 1, to: numbers[i] - 1 });
+    if (resets) {
+      if (!/^\d+$/.test(volume)) unresolved++;
+      else {
+        const current = Number(volume);
+        if (current > previousVolume + 1) volumeGaps.push({ from: previousVolume + 1, to: current - 1 });
+        previousVolume = current;
+      }
     }
-    previousLast = numbers.at(-1);
+    // A decimal extra cannot stand in for a missing main chapter.
+    const numbers = [...values].filter(number => number >= 1 && Number.isInteger(number)).sort((a, b) => a - b);
+    const latest = Math.max(...values);
+    let previous = 0;
+    for (const number of numbers) {
+      if (number > previous + 1) gaps.push({ volume, from: previous + 1, to: number - 1 });
+      previous = number;
+    }
+    if (Math.floor(latest) > previous) gaps.push({ volume, from: previous + 1, to: Math.floor(latest) });
+    lastAvailable = latest;
   }
-  const numbered = chapters.filter(row => /^\d+(?:\.\d+)?$/.test(row.number ?? ''));
-  const lastAvailable = numbered.length ? Number(numbered.at(-1).number) : null;
   const expected = Number(expectedLastChapter);
-  return { available: chapters.length, gaps, lastAvailable,
-    expectedLast: expectedLastChapter != null && expectedLastChapter !== '' && Number.isFinite(expected) ? expected : null };
+  const expectedLast = expectedLastChapter != null && expectedLastChapter !== '' && Number.isFinite(expected) ? expected : null;
+  const missingTail = Math.max(0, (expectedLast ?? 0) - (lastAvailable ?? 0));
+  return { available: chapters.length, gaps, volumeGaps, unresolved, lastAvailable, expectedLast, missingTail,
+    complete: lastAvailable >= 1 && !gaps.length && !volumeGaps.length && !unresolved && missingTail === 0 };
 }
 
 export async function loadEnglishChapters(fetchPage, { maxPages = 100 } = {}) {

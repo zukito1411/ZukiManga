@@ -1,6 +1,7 @@
 import { automaticSources, combinedChapters, rankReadingSources, sameEdition, sourcePath, webSources } from '../reader/source-contract.mjs';
-import { englishChapters, matchingEnglishChapter } from './chapters.js';
+import { chapterCoverage, englishChapters, matchingEnglishChapter } from './chapters.js';
 import { descriptionText, plainText } from './html-text.js';
+import { normalizeGenres, selectedGenre } from './genres.js';
 
 export function createNativeSources({ fetcher = (...args) => fetch(...args), base = new URL('/extensions/', import.meta.url).href, timeout = 12000, retryDelay = 200, now = Date.now } = {}) {
   const cache = new Map(), profiles = new Map(), indexes = new Map(), proofs = new Map(), resolutions = new Map(), health = new Map();
@@ -63,7 +64,7 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     sourcePath(provider, value.id);
     const title = plainText(value.title);
     if (!title || value.language !== 'en') throw new Error('An English reading title is required.');
-    return remember({ ...value, title, description: descriptionText(value.description), creator: plainText(value.creator), aliases: (value.aliases ?? []).map(plainText), year: value.year ?? '' });
+    return remember({ ...value, genres: normalizeGenres(value.genres), title, description: descriptionText(value.description), creator: plainText(value.creator), aliases: (value.aliases ?? []).map(plainText), year: value.year ?? '' });
   }
   function chapterRows(rows, original) {
     if (!Array.isArray(rows)) throw new Error('A full chapter index is required.');
@@ -75,9 +76,9 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     const value = englishChapters(rows.map(row => ({ ...row, title: plainText(row.title) })));
     put(indexes, original.key, { value, until: now() + 180000 }); return value;
   }
-  async function search(provider, { query = '', page = 1, type, sort = 'popular' } = {}) {
+  async function search(provider, { query = '', page = 1, type, genre = '', sort = 'popular' } = {}) {
     if (!webSources[provider] || type && !webSources[provider].formats.includes(type)) return { items: [], total: 0, hasNext: false };
-    const result = await call('search', provider, { q: query, page, type, sort });
+    const result = await call('search', provider, { q: query, page, type, genre: selectedGenre(genre), sort });
     if (!Array.isArray(result.items) || typeof result.hasNext !== 'boolean') throw new Error('Invalid reading catalog.');
     return { ...result, items: result.items.flatMap(value => { try { return [series(value, provider)]; } catch { return []; } }) };
   }
@@ -101,7 +102,7 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
       if (data.readable !== true) return null;
       const detail = series(data.series, original.provider), rows = chapterRows(data.chapters, detail);
       if (!rows.length || !Number.isFinite(data.verifiedAt)) return null;
-      const verified = remember({ ...detail, chapterAvailability: 'verified', availableChapters: rows.length, verifiedAt: data.verifiedAt });
+      const verified = remember({ ...detail, chapterAvailability: 'verified', chapterCoverage: chapterCoverage(rows), availableChapters: rows.length, verifiedAt: data.verifiedAt });
       return { series: verified, chapters: rows };
     }).catch(() => { proofs.delete(original.key); return null; });
     put(proofs, original.key, { until: now() + 180000, promise }, 60);
@@ -128,6 +129,8 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
   }
   async function resolve(original, { discover = false } = {}) {
     const known = profiles.get(original.key)?.value;
+    const expectedLast = Math.max(...[original, known].flatMap(value => [Number(value?.lastChapter) || 0,
+      Number(value?.chapterCoverage?.lastAvailable) || 0, Number(value?.chapterCoverage?.expectedLast) || 0]));
     original = { ...original, ...known, readingOptions: [...new Map([...(original.readingOptions ?? []), ...(known?.readingOptions ?? [])].map(value => [value.key, value])).values()] };
     const prior = resolutions.get(original.key);
     if (!discover && prior?.until > now()) return prior.promise;
@@ -135,15 +138,18 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
       const candidates = [original, ...(original.readingOptions ?? []), ...(original.alternativeSources ?? [])].filter(value => webSources[value.provider]);
       const unique = [...new Map(candidates.map(value => [value.key, value])).values()];
       let choices = (await Promise.all(unique.map(available))).filter(value => value && (value.series.key === original.key || sameEdition(original, value.series)));
-      const coverage = rankReadingSources(choices, original.lastChapter)[0];
-      if (discover || !choices.length || (original.readingOptions?.length ?? 0) <= 1 || coverage?.missing > 0) {
+      const ranked = rankReadingSources(choices, expectedLast)[0];
+      if (discover || !choices.length || (original.readingOptions?.length ?? 0) <= 1 || ranked?.missing > 0) {
         const checked = new Set(choices.map(value => value.series.provider));
         const extra = await alternatives(original, automaticSources(original.type).filter(provider => !checked.has(provider)));
         choices.push(...extra.choices);
       }
-      choices = rankReadingSources([...new Map(choices.map(value => [value.series.key, value])).values()]);
+      choices = rankReadingSources([...new Map(choices.map(value => [value.series.key, value])).values()], expectedLast);
       if (!choices.length) throw new Error('No readable English edition.');
-      const result = { series: remember({ ...choices[0].series, readingOptions: choices.map(value => value.series), editionKeys: choices.map(value => value.series.key) }), chapters: combinedChapters(choices), choices };
+      const chapters = combinedChapters(choices);
+      const coverage = chapterCoverage(chapters, Math.max(...choices.map(value => value.latest), expectedLast));
+      if (!coverage.complete) throw new Error('No continuous English chapter edition.');
+      const result = { series: remember({ ...choices[0].series, chapterCoverage: coverage, availableChapters: chapters.length, readingOptions: choices.map(value => value.series), editionKeys: choices.map(value => value.series.key) }), chapters, choices };
       for (const choice of choices) put(resolutions, choice.series.key, { until: now() + 180000, promise: Promise.resolve(result) });
       return result;
     })().catch(error => { resolutions.delete(original.key); throw error; });

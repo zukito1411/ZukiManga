@@ -1,29 +1,35 @@
-import { automaticSources, rankReadingSources, sameEdition } from '../reader/source-contract.mjs';
+import { automaticSources, combinedChapters, rankReadingSources, sameEdition } from '../reader/source-contract.mjs';
+import { chapterCoverage } from './chapters.js';
+import { matchesGenre } from './genres.js';
 
 // Searches are independent; an unavailable provider cannot discard another provider's verified material.
 export function createReadableCatalog({ reader, providersFor = automaticSources, storage, now = Date.now, budget = 25000, concurrency = 4 } = {}) {
   try { storage ??= globalThis.localStorage; } catch { /* Private browsing can disable storage. */ }
   const sessions = new Map();
-  const storageKey = 'zukimanga-readable-catalog-v1';
+  const storageKey = 'zukimanga-readable-catalog-v2';
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(storageKey) || '{}'); if (!saved || Array.isArray(saved) || typeof saved !== 'object') saved = {}; } catch { /* Optional on-device cache. */ }
-  const signature = options => JSON.stringify([options.type || '', options.query?.trim() || '', options.sort || 'popular', options.page || 1, options.size || 15, options.providers || []]);
-  function publish(checked, size) {
+  const signature = options => JSON.stringify([options.type || '', options.genre || '', options.query?.trim() || '', options.sort || 'popular', options.page || 1, options.size || 15, options.providers || []]);
+  function publish(checked, size, genre) {
     const groups = [];
     for (const choice of checked) {
       const matches = groups.filter(group => group.every(value => sameEdition(choice.series, value.series)));
       if (matches.length === 1) matches[0].push(choice); else groups.push([choice]);
     }
-    return groups.map(group => {
+    return groups.flatMap(group => {
       const ordered = rankReadingSources(group);
-      const item = { ...ordered[0].series, readingOptions: ordered.map(value => value.series), editionKeys: ordered.map(value => value.series.key), chapterAvailability: 'verified', availableChapters: ordered[0].chapters.length };
-      reader.remember?.(item); return item;
+      const chapters = combinedChapters(ordered);
+      const coverage = chapterCoverage(chapters, Math.max(...ordered.map(value => value.latest)));
+      if (!coverage.complete || !group.some(value => matchesGenre(value.series, genre))) return [];
+      const item = { ...ordered[0].series, genres: [...new Set(group.flatMap(value => value.series.genres ?? []))], readingOptions: ordered.map(value => value.series), editionKeys: ordered.map(value => value.series.key), chapterAvailability: 'verified', chapterCoverage: coverage, availableChapters: chapters.length };
+      reader.remember?.(item); return [item];
     }).slice(0, size);
   }
   function cached(options) {
     const entry = saved[signature(options)];
     if (!entry || entry.until <= now() || !Array.isArray(entry.result?.items)) return null;
-    const items = entry.result.items.filter(item => item.language === 'en' && item.chapterAvailability === 'verified' && item.availableChapters > 0 && reader.healthy?.(item.provider) !== false);
+    const items = entry.result.items.filter(item => item.language === 'en' && item.chapterAvailability === 'verified' && item.chapterCoverage?.complete === true &&
+      (!options.type || item.type === options.type) && matchesGenre(item, options.genre) && reader.healthy?.(item.provider) !== false);
     for (const item of items) reader.remember?.(item);
     return items.length ? { ...entry.result, items, cached: true } : null;
   }
@@ -37,20 +43,31 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
       const checked = [], sources = [], failed = [];
       let hasNext = false, closed = false, timer;
       const seen = new Set();
+      const verified = new Set();
+      function accept(value) {
+        if (!value?.chapters?.length || verified.has(value.series.key) || !['manga', 'manhwa', 'manhua'].includes(value.series.type) ||
+          value.series.language !== 'en' || options.type && value.series.type !== options.type) return;
+        verified.add(value.series.key); checked.push(value);
+      }
       const queue = [], started = new Map();
       let active = 0, completedSearches = 0;
       let finish;
       const completion = new Promise(resolve => { finish = resolve; });
-      function result() { return { items: publish(checked, size), total: checked.length, hasNext, estimated: true, sources: [...sources], failedSources: [...failed], federated: true }; }
+      function result() { const items = publish(checked, size, options.genre); return { items, total: items.length, hasNext, estimated: true, sources: [...sources], failedSources: [...failed], federated: true }; }
       function update() { if (!closed) onUpdate?.(result()); }
       function settle() { if (!closed && completedSearches === providers.length && !queue.length && !active) { closed = true; finish(result()); } }
       function pump() {
         while (!closed && active < concurrency && queue.length && now() < end) {
           queue.sort((a, b) => (started.get(a.provider) || 0) - (started.get(b.provider) || 0));
           const candidate = queue.shift(); active++; started.set(candidate.provider, (started.get(candidate.provider) || 0) + 1);
-          Promise.resolve().then(() => reader.available(candidate)).then(value => {
-            if (closed || !value || !value.chapters.length || options.type && value.series.type !== options.type) return;
-            checked.push(value); update();
+          Promise.resolve().then(() => reader.available(candidate)).then(async value => {
+            if (closed || !value) return;
+            accept(value); update();
+            if (!chapterCoverage(value.chapters).complete && reader.resolve) {
+              // An incomplete search result may have a complete matching edition on a different catalog page.
+              const resolved = await reader.resolve(value.series, { discover: true }).catch(() => null);
+              if (!closed && resolved) { resolved.choices.forEach(accept); update(); }
+            }
           }).catch(() => { /* Unverified material is excluded. */ }).finally(() => { active--; pump(); settle(); });
         }
         settle();
