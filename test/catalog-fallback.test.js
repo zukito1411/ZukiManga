@@ -3,50 +3,52 @@ import test from 'node:test';
 
 globalThis.ZukiMangaAndroid = true;
 const { catalog } = await import('../src/catalog.js');
-
 const types = ['manga', 'manhwa', 'manhua'];
-const bundled = types.map((type, index) => ({
-  key: 'kitsu:' + (index + 1), id: String(index + 1),
-  provider: 'kitsu', type, title: 'Bundled ' + type, aliases: [], year: '2025',
-}));
-const liveManga = {
-  key: 'pill:42.example', id: '42.example', provider: 'pill',
-  type: 'manga', title: 'Live manga', language: 'en',
-};
+const title = (type, provider = 'katana') => ({
+  id: provider === 'pill' ? '42.example' : type + '.42',
+  key: provider + ':' + (provider === 'pill' ? '42.example' : type + '.42'),
+  provider, type, title: 'Live ' + type, language: 'en',
+});
 const list = items => Response.json({ items, total: items.length, hasNext: false });
-const unavailable = () => Response.json({ error: 'Source unavailable' }, { status: 502 });
+const unavailable = () => Response.json({ error: 'Catalog unavailable' }, { status: 502 });
 
-test('Android Browse and Search use bundled titles when sources fail', async t => {
-  let sourceResponse = () => unavailable();
+test('Android catalogs use reading extensions and never substitute metadata listings', async t => {
+  const requests = [];
+  let reply = () => unavailable();
   t.mock.method(globalThis, 'fetch', async value => {
     const url = new URL(value);
-    if (url.pathname.endsWith('/data/catalog.json')) return Response.json({ kitsu: bundled });
-    assert.equal(url.pathname, '/extensions/search');
-    return sourceResponse(url);
+    requests.push(url);
+    assert.equal(url.pathname, '/extensions/search', 'No metadata snapshot or external catalog request');
+    return reply(url);
   });
 
+  for (const type of types)
+    await assert.rejects(catalog({ provider: 'all', type }), /Online titles could not be loaded/);
+  await assert.rejects(catalog({ provider: 'all', query: 'Unavailable' }), /Online titles could not be loaded/);
+
+  reply = url => url.searchParams.get('provider') === 'pill' ? list([title('manga', 'pill')]) : unavailable();
+  const partial = await catalog({ provider: 'all', type: 'manga', query: 'Partial' });
+  assert.deepEqual(partial.items.map(item => item.provider), ['pill']);
+  assert.deepEqual(partial.failedSources, ['katana']);
+
+  reply = url => url.searchParams.get('provider') === 'katana' ? list([title(url.searchParams.get('type'))]) : list([]);
   for (const type of types) {
-    const result = await catalog({ provider: 'all', type });
-    assert.equal(result.items[0].title, 'Bundled ' + type);
-    assert.equal(result.cached, true);
-    assert.deepEqual(result.sources, ['kitsu']);
-    assert.deepEqual(result.failedSources, type === 'manga' ? ['katana', 'pill'] : ['katana']);
+    const result = await catalog({ provider: 'all', type, query: 'Live ' + type });
+    assert.deepEqual(result.items.map(item => [item.provider, item.type]), [['katana', type]]);
+    assert.equal(result.cached, false);
   }
+  const legacy = await catalog({ provider: 'kitsu', type: 'manhwa', query: 'Legacy catalog link' });
+  assert.equal(legacy.items[0].provider, 'katana');
+  assert.equal(legacy.items[0].type, 'manhwa');
 
-  const search = await catalog({ provider: 'all', query: 'Bundled manhua' });
-  assert.deepEqual(search.items, [bundled[2]]);
-
-  sourceResponse = url => url.searchParams.get('provider') === 'pill' ? list([liveManga]) : unavailable();
-  const live = await catalog({ provider: 'all', type: 'manga', query: 'Live' });
-  assert.deepEqual(live.items.map(item => item.title), ['Live manga']);
-  assert.deepEqual(live.failedSources, ['katana']);
-
-  sourceResponse = () => list([]);
-  const empty = await catalog({ provider: 'all', type: 'manga', page: 1, size: 6 });
-  assert.deepEqual(empty.items, [bundled[0]]);
-  assert.deepEqual(empty.failedSources, []);
-
-  const noMatch = await catalog({ provider: 'all', type: 'manga', query: 'unmatched' });
-  assert.deepEqual(noMatch.items, []);
-  assert.deepEqual(noMatch.sources, ['katana', 'pill']);
+  reply = () => list([]);
+  for (const type of types) {
+    const empty = await catalog({ provider: 'all', type, page: 1 });
+    assert.deepEqual(empty.items, []);
+    assert.deepEqual(empty.failedSources, []);
+    assert.ok(!empty.sources.includes('kitsu'));
+  }
+  assert.ok(requests.some(url => url.searchParams.get('type') === 'manhwa'));
+  assert.ok(requests.some(url => url.searchParams.get('type') === 'manhua'));
+  assert.ok(requests.every(url => ['katana', 'pill'].includes(url.searchParams.get('provider'))));
 });

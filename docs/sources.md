@@ -4,7 +4,7 @@ The Android APK executes three unmodified official Keiyoushi extension APKs thro
 
 ## English sources
 
-Android Discover, Browse and Search default to **All English reading sources**. Only sources that support the selected format are queried automatically. Exact title/alias and format matches are grouped, with separate links for other editions or providers. Publication years must agree when both sources provide them. Kitsu metadata is available explicitly through its title-index option.
+Android Discover, Browse and Search default to **All English reading sources**. Only sources that support the selected format are queried automatically. Exact title/alias and format matches are grouped, with separate links for other editions or providers. Publication years must agree when both sources provide them. Android Discover, Browse and Search do not replace unavailable reading results with Kitsu metadata. Failed requests show a retry state, and successful empty results stay empty. Existing Kitsu bookmarks still retain their titles and can look for a matching English edition. Kitsu metadata remains available in the static browser version.
 
 - **MangaKatana** supplies English manga, manhwa and manhua. Format-specific directory filters and title search are supported. The official extension supplies the title details, full chapter table and page manifests. The app keeps listed chapters in numeric order, including decimals. Page manifests are cached briefly and can be refreshed after an image failure.
 - **MangaPill** supplies English manga titles, full chapter indexes and image manifests. Android search includes MangaPill. If the selected manga lacks chapters or has numbering gaps, the app searches for an exact title/alias, format and available publication-year match. It loads the matching index and prefers the source with fewer reported gaps. MangaPill states that it has removed manhwa; it cannot provide universal manga/manhwa/manhua coverage.
@@ -56,3 +56,7 @@ The static browser build supports Kitsu metadata, public-domain comics, Pepper&C
 MangaDex is removed from the source list, bundled catalog, automatic search, chapter fallback and Android allowlist. Existing saved titles, progress and imports are retained. Old chapter links lead to the saved title and look for an exact English edition on current providers; scans and page positions are never merged across providers.
 
 Run `npm run providers:audit -- provider-audit.json` for a manual live check of the three representative titles, full indexes and sampled first/middle/final chapter images. It uses the legacy reference parsers and direct source requests, and reports failures rather than substituting fixture data. It is not a native extension engine audit. It does not run during release builds.
+
+## App presentation
+
+Catalog cards show format and year instead of provider labels. The app has no provider selector, named provider badges, website links in the chapter footer, or provider directory in About. Reading alternatives use neutral edition labels and keep separate chapter lists. Errors shown in the app do not expose native exception messages or remote host names. Original software license notices and required creator credits remain bundled. This presentation does not change the chapter origin or source availability.

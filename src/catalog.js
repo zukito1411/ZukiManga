@@ -138,10 +138,9 @@ export async function searchSeries(options) {
   const bySource = Object.fromEntries(responses.flatMap((row, i) => row.status === 'fulfilled' ? [[sources[i], row.value]] : []));
   const failedSources = sources.filter((_, i) => responses[i].status === 'rejected');
   const items = mergeReadingResults(sources.flatMap(id => bySource[id]?.items ?? []));
-  if (!results.length || (!items.length && (failedSources.length || (!options.query && options.page === 1)))) {
-    const bundled = await bundledCatalog({ ...options, provider: 'kitsu' });
-    return { ...bundled, sources: ['kitsu'], failedSources, federated: true };
-  }
+  // Metadata-only listings cannot replace a failed Android reading catalog.
+  if (!results.length || (!items.length && failedSources.length))
+    throw new Error('Online titles could not be loaded. Check your connection and try again.');
   return { items,
     total: results.reduce((total, row) => total + row.total, 0),
     hasNext: results.some(row => row.hasNext), cached: results.some(row => row.cached), estimated: results.some(row => row.estimated),
@@ -162,7 +161,7 @@ export function mergeReadingResults(items) {
 }
 
 export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular' }) {
-  if (provider === 'all' && extraSourcesEnabled) return searchSeries({ type, query, page, size, sort });
+  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort });
   if (isExtraSource(provider) && extraSourcesEnabled) return sourceReader.search(provider, { type, query, page, sort });
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
