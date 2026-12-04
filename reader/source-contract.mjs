@@ -3,18 +3,10 @@ import { chapterCoverage, englishChapters } from '../src/chapters.js';
 export const webSources = {
   katana: { name: 'MangaKatana', url: 'https://mangakatana.com', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
   pill: { name: 'MangaPill', url: 'https://mangapill.com', formats: ['manga'], automatic: true },
-  hub: { name: 'MangaHub', url: 'https://mangahub.io', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
-  read: { name: 'MangaRead.org', url: 'https://www.mangaread.org', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
   weeb: { name: 'Weeb Central', url: 'https://weebcentral.com', formats: ['manga', 'manhwa', 'manhua'], automatic: false },
 };
 export const automaticSources = type => Object.keys(webSources).filter(id => webSources[id].automatic && (!type || webSources[id].formats.includes(type)));
 export function sourcePath(provider, id, chapter = false) {
-  if (provider === 'hub' || provider === 'read') {
-    if (!/^u[A-Za-z0-9_-]{1,2200}$/.test(id)) throw new Error('Invalid reading ID.');
-    const raw = atob(id.slice(1).replaceAll('-', '+').replaceAll('_', '/'));
-    if (!/^\/?[A-Za-z0-9][A-Za-z0-9%._/-]{0,1499}$/.test(raw) || raw.split('/').some(part => part === '..' || part === '.')) throw new Error('Invalid reading path.');
-    return raw;
-  }
   if (provider === 'katana') {
     const match = String(id).match(chapter ? /^([a-z0-9][a-z0-9.-]*\.\d+)\.(c\d+(?:\.\d+)?)$/i : /^([a-z0-9][a-z0-9.-]*\.\d+)$/i);
     if (match) return '/manga/' + match[1] + (chapter ? '/' + match[2] : '');
@@ -33,7 +25,7 @@ function titleKey(value) { return String(value).normalize('NFKC').toLowerCase().
 export function sameEdition(item, candidate) {
   const names = new Set([item.title, ...(item.aliases ?? [])].map(titleKey).filter(Boolean));
   const variant = title => [...String(title).toLowerCase().matchAll(/full[- ]?colou?r|colou?red|webtoon|remake|reboot|one[- ]?shot/g)].map(value => value[0].replace(/[- ]/g, '')).sort().join(':');
-  return variant(item.title) === variant(candidate.title) && (!item.type || item.type === candidate.type) && (!item.year || !candidate.year || item.year === candidate.year) &&
+  return variant(item.title) === variant(candidate.title) && (!item.type || !candidate.type || item.type === candidate.type) && (!item.year || !candidate.year || item.year === candidate.year) &&
     [candidate.title, ...(candidate.aliases ?? [])].some(name => names.has(titleKey(name)));
 }
 export function rankReadingSources(choices, expectedLast) {

@@ -49,7 +49,7 @@ Requires Node.js 22 or newer. No packages are required.
 
 The local site defaults to http://localhost:5173/. Set BASE_PATH=/ZukiManga/ to test the GitHub project path and PORT to change the port.
 
-The Android APK runs the official Keiyoushi MangaKatana, MangaPill, MangaHub, MangaRead.org and optional Weeb Central extension APKs through a bundled native compatibility engine. Package versions and checksums are pinned; the host verifies their signing certificate before loading them. See [extension integration](docs/extensions.md). No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
+The Android APK uses the direct-provider adapters from the 1.0.7 approach, with on-device HTTPS requests and no extension runtime. Title metadata and full chapter indexes share one HTML request; images load when reading. See [direct reader integration](docs/extensions.md). No reader URL, ChatGPT subscription or hosting credentials are required. The static browser version supports Kitsu title browsing, public-domain comics, Pepper&Carrot and imports; site chapter adapters require Android. See [optional browser hosting](docs/hosting.md).
 
 MangaDex has been removed from search, discovery, chapter reading and native network access. Saved titles and previous progress remain on the device. Old chapter bookmarks open the title's current reading options, and associated imported chapters keep their original library keys. Page positions are not transferred between different scans.
 

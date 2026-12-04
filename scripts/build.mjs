@@ -8,6 +8,7 @@ await cp('public', dist, { recursive: true });
 await cp('src', resolve(dist, 'src'), { recursive: true });
 await mkdir(resolve(dist, 'reader'), { recursive: true });
 await cp('reader/source-contract.mjs', resolve(dist, 'reader/source-contract.mjs'));
+await cp('reader/web-sources.mjs', resolve(dist, 'reader/web-sources.mjs'));
 await cp('index.html', resolve(dist, 'index.html'));
 const files = (await readdir(dist, { recursive: true, withFileTypes: true }))
   .filter(entry => entry.isFile() && entry.name !== 'sw.js')

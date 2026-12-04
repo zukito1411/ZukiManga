@@ -36,22 +36,13 @@ jobs:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
       - name: Install Android build tools
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;35.0.0'
+        run: sdkmanager 'platforms;android-35' 'build-tools;35.0.0'
       - name: Verify reader and release retention
         run: npm test
       - name: Build release APK
         run: bash scripts/build-android.sh "$ZUKIMANGA_BUILD_NUMBER"
         env:
           ZUKIMANGA_BUILD_NUMBER: ${{ github.run_number }}
-      - name: Verify Zstandard is defined in the release APK
-        run: |
-          dex_dir=$(mktemp -d)
-          trap 'rm -rf "$dex_dir"' EXIT
-          unzip -q build/android/ZukiManga-unsigned.apk 'classes*.dex' -d "$dex_dir"
-          for dex in "$dex_dir"/classes*.dex; do
-            "$ANDROID_HOME/build-tools/35.0.0/dexdump" "$dex" >> "$dex_dir/classes.txt"
-          done
-          grep -Eq "Class descriptor[[:space:]]*:[[:space:]]*'Lokhttp3/zstd/Zstd;'" "$dex_dir/classes.txt"
       - name: Sign and publish release APK
         env:
           GH_TOKEN: ${{ github.token }}

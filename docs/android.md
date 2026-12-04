@@ -1,6 +1,6 @@
 # ZukiManga Android releases
 
-The APK bundles the UI, catalog snapshot, native source API and five pinned official Keiyoushi extension APKs. See [extension integration](extensions.md). MangaKatana and
+The APK bundles the UI, catalog snapshot and direct-provider HTML adapters, following release 1.0.7. See [direct reader integration](extensions.md). MangaKatana and
 MangaPill requests use a fixed in-process WebView HTTPS handler. Chapter images stream through the same native handler. No HTTP listener,
 remote ZukiManga gateway, ChatGPT account, microG, Render or Cloudflare is needed.
 Internet and the manga providers are still required for online reading. This does
@@ -15,8 +15,8 @@ imports use the APK's WebView storage; existing browser data is a separate store
 
 ## Build
 
-Use Node.js 22+, JDK 21, Gradle 8.14.3, Android SDK platform android-37.0 and build tools
-35.0.0. AGP is pinned to 8.13.0 and Kotlin to 2.4.21. The target SDK remains 35; compile SDK 37.0 is required by the current network dependency. No npm dependencies are required. The asset step downloads and checksum-verifies the pinned official extension packages; Gradle downloads the host libraries.
+Use Node.js 22+, JDK 21, Gradle 8.14.3, Android SDK platform 35 and build tools
+35.0.0. AGP is pinned to 8.13.0. No npm dependencies, extension APK downloads, Kotlin runtime or native source compatibility libraries are required.
 
 ```sh
 npm run android:assets

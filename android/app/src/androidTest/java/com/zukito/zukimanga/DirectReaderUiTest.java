@@ -1,0 +1,125 @@
+package com.zukito.zukimanga;
+
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.net.Uri;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
+import java.util.Collections;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.json.JSONObject;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+/** Real Android WebView + production parsers/reader, with explicitly synthetic HTTP responses. */
+public class DirectReaderUiTest {
+    private WebView web;
+    private final android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+    private String js(String expression) throws Exception {
+        CountDownLatch ready = new CountDownLatch(1);
+        String[] result = new String[1];
+        instrumentation.runOnMainSync(() -> web.evaluateJavascript(expression, value -> { result[0] = value; ready.countDown(); }));
+        assertTrue("WebView evaluation timed out", ready.await(5, TimeUnit.SECONDS));
+        return result[0];
+    }
+    private void until(String expression) throws Exception {
+        long end = System.currentTimeMillis() + 15000;
+        while (System.currentTimeMillis() < end) { if ("true".equals(js(expression))) return; Thread.sleep(50); }
+        fail("WebView condition failed: " + expression + "\n" + js("JSON.stringify({hash:location.hash,text:document.querySelector('#main').innerText})"));
+    }
+    private WebResourceResponse response(String mime, int status, byte[] body) {
+        return new WebResourceResponse(mime, "UTF-8", status, status == 200 ? "OK" : "Unavailable",
+            Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(body));
+    }
+    @Test public void titleRecoveryReadingNavigationAndReconnectWithoutRestart() throws Exception {
+        var context = instrumentation.getTargetContext();
+        MainActivity activity = (MainActivity) instrumentation.startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        Field field = MainActivity.class.getDeclaredField("web"); field.setAccessible(true); web = (WebView) field.get(activity);
+        AtomicBoolean offline = new AtomicBoolean(false);
+        AtomicInteger firstFailure = new AtomicInteger(1);
+        var requests = new CopyOnWriteArrayList<String>();
+        byte[] png;
+        try (var input = context.getAssets().open("icons/icon-192.png")) { png = input.readAllBytes(); }
+        instrumentation.runOnMainSync(() -> {
+            web.stopLoading();
+            WebViewClient original = web.getWebViewClient();
+            web.setWebViewClient(new WebViewClient() {
+                @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) { return original.shouldOverrideUrlLoading(view, request); }
+                @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+                    Uri app = request.getUrl();
+                    if (!"appassets.androidplatform.net".equals(app.getHost())) return response("application/json", 200, "{\"response\":{\"docs\":[],\"numFound\":0}}".getBytes(StandardCharsets.UTF_8));
+                    if (!"/native".equals(app.getPath())) return original.shouldInterceptRequest(view, request);
+                    String target = app.getQueryParameter("url");
+                    if (!SourcePolicy.allows(target)) return response("text/plain", 403, new byte[0]);
+                    requests.add(target);
+                    Uri url = Uri.parse(target); String path = url.getPath();
+                    if (offline.get()) return response("text/plain", 503, new byte[0]);
+                    if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")) return response("image/png", 200, png);
+                    boolean pill = "mangapill.com".equals(url.getHost());
+                    String title = "Bofuri (emulator fixture)", html;
+                    if (pill && path.equals("/search")) html = "<a href='/manga/2010/bofuri'><img data-src='https://cdn.readdetectiveconan.com/fixture/cover.png'>" + title + "</a>";
+                    else if (!pill && path.contains("/page/")) html = "<div id='book_list'><div class='item'><h3><a href='/manga/bofuri.42'>" + title + "</a></h3><img src='/fixture/cover.png'><div class='genres'><a>Manga</a></div></div></div>";
+                    else if (path.startsWith("/chapters/")) html = "<picture><img data-src='https://cdn.readdetectiveconan.com/fixture/1.png'></picture><picture><img data-src='https://cdn.readdetectiveconan.com/fixture/2.png'></picture>";
+                    else if (path.matches(".*/c[0-9.]+")) html = "<div data-pages='2'></div><script>var imgs=['https://i1.mangakatana.com/fixture/1.png','https://i1.mangakatana.com/fixture/2.png'];obj.attr('data-src',imgs[i]);</script>";
+                    else {
+                        if (firstFailure.getAndDecrement() > 0) return response("text/plain", 503, new byte[0]);
+                        StringBuilder chapters = new StringBuilder();
+                        for (int n : pill ? new int[]{4,3,2,1} : new int[]{3,1}) chapters.append("<a href='").append(pill ? "/chapters/2010-"+n+"/bofuri-chapter-"+n : "/manga/bofuri.42/c"+n).append("'>Chapter ").append(n).append("</a>");
+                        html = pill ? "<h1>"+title+"</h1><div>Type Manga</div><meta property='og:image' content='https://cdn.readdetectiveconan.com/fixture/cover.png'>"+chapters :
+                            "<div class='media'><div class='cover'><img src='/fixture/cover.png'></div><div class='info'><h1 class='heading'>"+title+"</h1><div class='genres'><a>Manga</a></div><div class='alt_name'>Bofuri</div><div class='summary'>Emulator fixture. Not live manga content.</div></div></div><div class='chapters'>"+chapters+"</div>";
+                        html += "<script>window.UNTRUSTED_SOURCE_SCRIPT=true;</script>";
+                    }
+                    return response("text/html", 200, html.getBytes(StandardCharsets.UTF_8));
+                }
+            });
+            web.loadUrl("https://appassets.androidplatform.net/index.html#/search?q=Bofuri%20emulator%20fixture");
+        });
+        until("document.querySelectorAll('#series-results .catalog-card').length===1");
+        assertTrue("Title listing must not load chapter HTML", requests.stream().noneMatch(value -> value.contains("/manga/bofuri.42") || value.contains("/manga/2010/bofuri") || value.contains("/chapters/")));
+        long started = System.currentTimeMillis();
+        js("document.querySelector('#series-results .catalog-card').click()");
+        until("location.hash.startsWith('#/title/') && document.querySelectorAll('.episodes a').length>=2");
+        long titleMs = System.currentTimeMillis() - started;
+        until("document.querySelectorAll('.episodes a').length===4");
+        assertTrue("Chapters must not be preflighted before reading", requests.stream().noneMatch(value -> value.contains("/chapters/") || value.matches(".*/c[0-9.]+") || value.endsWith("/1.png")));
+        assertEquals("false", js("window.UNTRUSTED_SOURCE_SCRIPT===true"));
+        js("document.querySelector('[data-action=save]').click()");
+        js("document.querySelectorAll('.episodes a')[1].click()");
+        until("location.hash.startsWith('#/reader/') && document.querySelector('.reading-page img')?.naturalWidth>0");
+        assertEquals("true", js("document.querySelector('.reader').innerText.includes('Chapter 2')"));
+        assertEquals("true", js("document.documentElement.scrollWidth<=innerWidth+1"));
+        js("document.querySelector('[data-action=next]').click()");
+        until("document.querySelector('.reader h1')?.innerText.includes('Chapter 3') && document.querySelector('.reading-page img')?.naturalWidth>0");
+        offline.set(true);
+        js("document.querySelectorAll('.reading-page img')[1].src += '&fixture=offline'");
+        until("document.querySelector('figcaption:not([hidden])')?.innerText.includes('currently unavailable')");
+        assertEquals("true", js("location.hash.startsWith('#/reader/') && document.querySelector('.reading-page img').naturalWidth>0"));
+        offline.set(false);
+        js("dispatchEvent(new Event('online'))");
+        until("document.querySelectorAll('.reading-page img').length===2 && !document.querySelector('figcaption:not([hidden])') && document.querySelector('.reading-page img').naturalWidth>0");
+        for (int n=0; n<4; n++) {
+            js("document.querySelector('.reader-toolbar a').click()");
+            until("location.hash.startsWith('#/title/') && document.querySelectorAll('.episodes a').length===4");
+            js("document.querySelector('.episodes a').click()");
+            until("location.hash.startsWith('#/reader/') && document.querySelector('.reading-page img')?.naturalWidth>0");
+        }
+        Bitmap screenshot = instrumentation.getUiAutomation().takeScreenshot();
+        try (var output = new FileOutputStream(new File(context.getFilesDir(), "direct-reader-ui.png"))) { screenshot.compress(Bitmap.CompressFormat.PNG,100,output); }
+        JSONObject report = new JSONObject().put("network", "synthetic HTTP fixtures in real Android WebView").put("titleVisibleMs",titleMs)
+            .put("recoveryWithoutRestart",true).put("repeatedReadingNavigation",true).put("requests",requests.size());
+        try (var output = new FileOutputStream(new File(context.getFilesDir(), "direct-reader-ui.json"))) { output.write(report.toString().getBytes(StandardCharsets.UTF_8)); }
+        activity.finish();
+    }
+}

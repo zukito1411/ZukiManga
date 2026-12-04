@@ -35,6 +35,7 @@ let toastTimer;
 let reader;
 let installPrompt;
 let pendingImportTitle;
+let titleRecovery;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -366,57 +367,75 @@ async function detail(ticket) {
   let series = web ? pepperSeries : null;
   let chapterIndex = [];
   let choices = [];
-  if (!canRead && !web && extraSourcesEnabled) {
-    try {
-      const resolved = await sourceReader.resolve(item);
-      series = resolved.series;
-      choices = resolved.choices;
-      chapterIndex = resolved.chapters;
-      item = { ...item, type: series.type, title: series.title, description: series.description, cover: series.cover, creator: series.creator,
-        readingOptions: series.readingOptions, editionKeys: series.editionKeys, chapterCoverage: series.chapterCoverage, availableChapters: chapterIndex.length };
-      page = Math.min(page, Math.max(1, Math.ceil(chapterIndex.length / 100)));
-      feed = { total: chapterIndex.length, hasNext: page * 100 < chapterIndex.length };
-      chapters = chapterIndex.slice((page - 1) * 100, page * 100);
-      remember([...choices.map(choice => choice.series), item]);
-    } catch {
-      if (ticket === renderNumber) location.hash = '#/browse/' + (item.type || 'manga');
-      return;
-    }
-  }
   const imported = await associated;
   if (ticket !== renderNumber) return;
   remember(imported);
-  const seriesProgress = Object.values(library.progress).filter(row => {
-    const entry = row.item;
-    if (entry.provider === 'local') return imported.some(book => book.key === entry.key);
-    return [series?.key, item.key, ...(series?.editionKeys ?? [])].includes(entry.seriesKey) && Boolean(series) &&
-      entry.chapterLanguage === 'en';
-  }).sort((a, b) => b.time - a.time)[0];
-  const startingChapter = seriesProgress?.item ?? chapterIndex[0] ?? chapters[0] ?? imported[0];
-  const publisherLinks = (series?.links ?? item.links ?? []).filter(row => row.name === 'Official English edition' && httpsUrl(row.url));
-  const synopsis = seriesSummary(item.description);
-  main.innerHTML = `<a class="text-link detail-back" href="${local ? '#/library' : '#/browse/' + item.type}">${icon('back', 16)} ${local ? 'My library' : formats[item.type]}</a>
-    <section class="detail">
-      ${cover(item, 'detail-cover')}
-      <div class="detail-info"><p class="eyebrow">${formats[item.type]}</p>
-      <h1>${esc(item.title)}</h1>
-      ${item.provider === 'retired' ? '<p class="source-status">This saved edition is no longer available. Choose another reading option. Your saved title, previous progress and imported chapters are kept.</p>' + link('#/search?q=' + encode(item.title), 'Find reading options', 'search', 'text-link') : ''}
-      <p class="detail-meta">${esc([item.creator, item.year, item.status, feed ? feed.total + ' English chapters' : item.count ? item.count + (local ? ' pages' : ' chapters') : ''].filter(Boolean).join(' · '))}</p>
-      ${synopsis ? `<p class="description">${esc(synopsis)}</p>` : ''}
-      <div class="detail-actions">
-      ${canRead ? link(readerUrl(item.key), progress ? 'Continue reading' : 'Start reading', 'book', 'button primary') :
-        startingChapter ? link(readerUrl(startingChapter.key, startingChapter.feedPage), seriesProgress ? 'Continue reading' : 'Start reading', 'book', 'button primary') : ''}
-        ${local ? action('remove-local', 'Remove file', 'close', 'secondary')
-          : action('save', entrySaved(item.key) ? 'Saved' : 'Save to library', entrySaved(item.key) ? 'checked' : 'bookmark', 'secondary')}
-        ${!local ? action('import-title', 'Import chapters', 'plus', 'secondary') : ''}
-      </div>
-      ${feed ? `<p class="source-status">English chapters stay in this edition’s order.</p>` : ''}
-      ${chapterList(web ? 'Episodes' : 'English chapters', chapters, feed, item.key, web ? 1 : page)}
-      ${publisherLinks.map(row => `<div class="source-actions"><a class="button secondary" href="${esc(httpsUrl(row.url))}" target="_blank" rel="noopener noreferrer">${esc(row.name)}</a></div>`).join('')}
-      ${chapterList('On this device', imported, null, item.key, 1)}
-      ${!canRead && !web && !chapters.length ? '<p>Find another title to start reading.</p>' : ''}
-      ${web ? `<div class="source-actions">${pepperCredit}</div>` : ''}</div>
-    </section>`;
+  let loadingChapters = !canRead && !web && extraSourcesEnabled;
+  let lastPaint;
+  function paintDetail() {
+    if (ticket !== renderNumber) return;
+    const signature = JSON.stringify([item.key, item.title, item.type, item.cover, item.description, item.creator, item.status, feed?.total,
+      chapters.map(row => row.key), imported.map(row => row.key), loadingChapters, entrySaved(item.key)]);
+    if (signature === lastPaint) return;
+    const scroll = lastPaint ? window.scrollY : 0;
+    lastPaint = signature;
+    const seriesProgress = Object.values(library.progress).filter(row => {
+      const entry = row.item;
+      if (entry.provider === 'local') return imported.some(book => book.key === entry.key);
+      return [series?.key, item.key, ...(series?.editionKeys ?? [])].includes(entry.seriesKey) && Boolean(series) &&
+        entry.chapterLanguage === 'en';
+    }).sort((a, b) => b.time - a.time)[0];
+    const startingChapter = seriesProgress?.item ?? chapterIndex[0] ?? chapters[0] ?? imported[0];
+    const publisherLinks = (series?.links ?? item.links ?? []).filter(row => row.name === 'Official English edition' && httpsUrl(row.url));
+    const synopsis = seriesSummary(item.description);
+    main.innerHTML = `<a class="text-link detail-back" href="${local ? '#/library' : '#/browse/' + (item.type || 'manga')}">${icon('back', 16)} ${local ? 'My library' : formats[item.type] ?? 'Series'}</a>
+      <section class="detail">
+        ${cover(item, 'detail-cover')}
+        <div class="detail-info"><p class="eyebrow">${formats[item.type] ?? 'Series'}</p>
+        <h1>${esc(item.title)}</h1>
+        ${item.provider === 'retired' ? '<p class="source-status">This saved edition is no longer available. Choose another reading option. Your saved title, previous progress and imported chapters are kept.</p>' + link('#/search?q=' + encode(item.title), 'Find reading options', 'search', 'text-link') : ''}
+        <p class="detail-meta">${esc([item.creator, item.year, item.status, feed ? feed.total + ' English chapters' : item.count ? item.count + (local ? ' pages' : ' chapters') : ''].filter(Boolean).join(' · '))}</p>
+        ${synopsis ? `<p class="description">${esc(synopsis)}</p>` : ''}
+        <div class="detail-actions">
+        ${canRead ? link(readerUrl(item.key), progress ? 'Continue reading' : 'Start reading', 'book', 'button primary') :
+          startingChapter ? link(readerUrl(startingChapter.key, startingChapter.feedPage), seriesProgress ? 'Continue reading' : 'Start reading', 'book', 'button primary') : ''}
+          ${local ? action('remove-local', 'Remove file', 'close', 'secondary')
+            : action('save', entrySaved(item.key) ? 'Saved' : 'Save to library', entrySaved(item.key) ? 'checked' : 'bookmark', 'secondary')}
+          ${!local ? action('import-title', 'Import chapters', 'plus', 'secondary') : ''}
+        </div>
+        ${feed ? `<p class="source-status">English chapters stay in this edition’s order.</p>` : ''}
+        ${chapterList(web ? 'Episodes' : 'English chapters', chapters, feed, item.key, web ? 1 : page)}
+        ${publisherLinks.map(row => `<div class="source-actions"><a class="button secondary" href="${esc(httpsUrl(row.url))}" target="_blank" rel="noopener noreferrer">${esc(row.name)}</a></div>`).join('')}
+        ${chapterList('On this device', imported, null, item.key, 1)}
+        ${!canRead && !web && !chapters.length ? loadingChapters ? '<p role="status">Loading English chapters…</p>' : '<p>No chapters are available right now. Your saved title stays here.</p>' : ''}
+        ${web ? `<div class="source-actions">${pepperCredit}</div>` : ''}</div>
+      </section>`;
+    if (scroll) window.scrollTo(0, scroll);
+  }
+  function applyIndex(resolved) {
+    if (ticket !== renderNumber) return;
+    series = resolved.series; choices = resolved.choices; chapterIndex = resolved.chapters;
+    item = { ...item, type: series.type || item.type, title: series.title || item.title, description: series.description || item.description,
+      cover: series.cover || item.cover, creator: series.creator || item.creator, readingOptions: series.readingOptions,
+      editionKeys: series.editionKeys, chapterCoverage: series.chapterCoverage, availableChapters: chapterIndex.length };
+    page = Math.min(page, Math.max(1, Math.ceil(chapterIndex.length / 100)));
+    feed = { total: chapterIndex.length, hasNext: page * 100 < chapterIndex.length };
+    chapters = chapterIndex.slice((page - 1) * 100, page * 100);
+    loadingChapters = false;
+    remember([...choices.map(choice => choice.series), item]);
+    paintDetail();
+  }
+  paintDetail();
+  if (!canRead && !web && extraSourcesEnabled) {
+    titleRecovery = null;
+    try { applyIndex(await sourceReader.resolve(item, { onUpdate: applyIndex })); }
+    catch {
+      if (ticket !== renderNumber) return;
+      loadingChapters = false;
+      titleRecovery = { key: item.key, at: Date.now() };
+      paintDetail();
+    }
+  }
 }
 
 function closeReader() {
@@ -581,12 +600,16 @@ async function openSourceReader(key, ticket) {
     const result = await sourceReader.chapter(key, { hint: library.progress[key]?.item });
     if (ticket === renderNumber) showChapter(result);
   } catch {
-    if (ticket === renderNumber) location.hash = '#/browse/' + (library.progress[key]?.item.type || 'manga');
+    if (ticket === renderNumber) {
+      const [, provider, id] = key.split(':');
+      main.innerHTML = state('book', 'Chapter currently unavailable', 'Your title and reading progress are kept.',
+        link(titleUrl(provider + ':' + id), 'Back to title', 'back', 'button secondary'));
+    }
   }
 }
 
 async function recoverChapter(current) {
-  if (reader !== current || current.recovering || !current.chapter) return;
+  if (reader !== current || current.recovering || current.recoveryExhausted || !current.chapter) return;
   current.recovering = true;
   if (!current.refreshedProviders.has(current.series.provider)) {
     current.refreshedProviders.add(current.series.provider);
@@ -607,7 +630,15 @@ async function recoverChapter(current) {
     current.observer?.disconnect(); current.restoreObserver?.disconnect(); current.resumeController?.abort();
     showChapter(replacement, current.failedProviders, current.refreshedProviders);
   } catch {
-    if (reader === current) location.hash = '#/browse/' + current.series.type;
+    if (reader === current) {
+      current.recovering = false;
+      current.recoveryExhausted = true;
+      // Preserve loaded pages, the selected chapter and the reader's position.
+      for (const img of main.querySelectorAll('.reading-page img')) if (img.complete && !img.naturalWidth) {
+        const caption = img.closest('figure')?.querySelector('figcaption');
+        if (caption) { caption.hidden = false; caption.textContent = 'This page is currently unavailable.'; }
+      }
+    }
   }
 }
 
@@ -647,6 +678,16 @@ async function render() {
     if (ticket === renderNumber) main.innerHTML = state('book', 'Find your next chapter', 'Explore your library or choose another title.', link('#/library', 'My library', 'bookmark', 'button secondary'));
   }
 }
+
+function resumeReadingRequests() {
+  if (view.kind === 'title' && titleRecovery?.key === view.key && Date.now() - titleRecovery.at > 1000) {
+    titleRecovery = null; render();
+  } else if (reader?.recoveryExhausted) {
+    reader.recoveryExhausted = false; reader.refreshedProviders.clear(); recoverChapter(reader);
+  }
+}
+window.addEventListener('online', resumeReadingRequests);
+window.addEventListener('focus', resumeReadingRequests);
 
 document.addEventListener('submit', event => {
   if (!event.target.matches('[data-search]')) return;

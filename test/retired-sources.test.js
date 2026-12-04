@@ -58,3 +58,13 @@ test('browser combined search uses its supported metadata index without requesti
   assert.ok(requests.length > 0);
   assert.ok(requests.every(url => url.hostname === 'kitsu.io'));
 });
+
+test('removed extension-only editions preserve their saved keys and bookmarks for direct-edition recovery',()=>{
+ const source={provider:'hub',key:'hub:uZXhhbXBsZQ',title:'Example',type:'manga'};
+ const key='source-chapter:hub:uZXhhbXBsZQ:uY2hhcHRlcg';
+ const library={saved:{[source.key]:source},progress:{[key]:{item:{...source,key,seriesKey:source.key,title:'Example · Chapter 2'},index:3,count:10}}};
+ assert.equal(isRetiredKey(key),true);assert.equal(retiredTitle(key,library).key,source.key);
+ assert.equal(library.progress[key].index,3);
+ const migrated=displayItem({provider:'pill',key:'pill:42.example',cover:'https://appassets.androidplatform.net/extensions/image?provider=pill&url='+encodeURIComponent('https://cdn.readdetectiveconan.com/cover.png')});
+ assert.equal(new URL(migrated.cover).pathname,'/native');
+});

@@ -6,15 +6,16 @@ const FRESH = 15 * 60 * 1000, KEEP = 24 * 60 * 60 * 1000;
 // List source metadata immediately. Chapter/index/image work belongs to title opening.
 export function createReadableCatalog({ reader, providersFor = automaticSources, storage, now = Date.now, budget = 12000, concurrency = 4, maxPages = 3 } = {}) {
   try { storage ??= globalThis.localStorage; } catch { /* Optional on-device persistence. */ }
-  const sessions = new Map(), storageKey = 'zukimanga-readable-catalog-v3';
+  const sessions = new Map(), storageKey = 'zukimanga-readable-catalog-v4';
   let saved = {};
-  try { saved = JSON.parse(storage?.getItem(storageKey) || storage?.getItem('zukimanga-readable-catalog-v2') || '{}'); if (!saved || Array.isArray(saved) || typeof saved !== 'object') saved = {}; } catch { /* Optional cache. */ }
+  try { saved = JSON.parse(storage?.getItem(storageKey) || storage?.getItem('zukimanga-readable-catalog-v3') || storage?.getItem('zukimanga-readable-catalog-v2') || '{}'); if (!saved || Array.isArray(saved) || typeof saved !== 'object') saved = {}; } catch { /* Optional cache. */ }
   const signature = options => JSON.stringify([options.type || '', options.genre || '', options.query?.trim() || '', options.sort || 'popular', options.page || 1, options.size || 15, options.providers || []]);
   const keepUntil = entry => entry.keepUntil ?? entry.until + KEEP - 180000;
   function cached(options) {
     const entry = saved[signature(options)];
     if (!entry || keepUntil(entry) <= now() || !Array.isArray(entry.result?.items)) return null;
-    const items = entry.result.items.filter(item => item.language === 'en' && (!item.type || ['manga', 'manhwa', 'manhua'].includes(item.type)) &&
+    const allowed = options.providers ?? providersFor(options.type);
+    const items = entry.result.items.filter(item => allowed.includes(item.provider) && item.language === 'en' && (!item.type || ['manga', 'manhwa', 'manhua'].includes(item.type)) &&
       (!options.type || item.type === options.type) && matchesGenre(item, options.genre));
     for (const item of items) reader.remember?.(item);
     return items.length ? { ...entry.result, items, cached: true } : null;
@@ -24,7 +25,7 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
     const item = { ...primary, aliases: [...new Set(choices.flatMap(value => [value.title, ...(value.aliases ?? [])]))],
       genres: [...new Set(choices.flatMap(value => value.genres ?? []))],
       readingOptions: choices, editionKeys: choices.map(value => value.key) };
-    reader.remember?.(item); return item;
+    return reader.remember?.(item) ?? item;
   }
   async function search(options = {}, { onUpdate } = {}) {
     const key = signature(options), previous = sessions.get(key);
