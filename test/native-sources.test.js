@@ -93,3 +93,24 @@ test('title resolution refuses latest-only indexes and cannot silently lose a pr
   await assert.rejects(reader.resolve(original), /continuous English chapter/);
  }
 });
+
+test('two failed titles cannot trip the catalog provider circuit or duplicate expensive qualification requests', async () => {
+ let checks = 0;
+ const reader = createNativeSources({ base, retryDelay: 0, fetcher: async value => {
+  const url = new URL(value);
+  if (url.pathname.endsWith('/availability')) { checks++; return Response.json({ error: 'Image unavailable' }, { status: 502 }); }
+  return Response.json({ items: [title], hasNext: false });
+ }});
+ await reader.available(title); await reader.available({ ...title, id: '43.other', key: 'pill:43.other' });
+ assert.equal(checks, 2); assert.equal(reader.healthy('pill'), true);
+ assert.equal((await reader.search('pill')).items.length, 1);
+});
+
+test('expired catalog jobs are removed from the shared verification queue before doing network work', async () => {
+ let clock = 1, checks = 0; const releases = [];
+ const reader = createNativeSources({ base, now: () => clock, fetcher: () => { checks++; return new Promise(resolve => releases.push(() => resolve(Response.json({ readable: false })))); } });
+ const jobs = [42, 43, 44].map(n => reader.available({ ...title, id: n + '.example', key: 'pill:' + n + '.example' }, { deadline: 5 }));
+ await new Promise(resolve => setTimeout(resolve, 0));
+ assert.equal(checks, 2); clock = 10; releases.forEach(release => release());
+ await Promise.all(jobs); assert.equal(checks, 2);
+});

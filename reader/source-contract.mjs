@@ -42,7 +42,7 @@ export function rankReadingSources(choices, expectedLast) {
   return valid.map(choice => {
     const coverage = chapterCoverage(choice.chapters, latest || undefined);
     const missing = coverage.gaps.reduce((sum, gap) => sum + gap.to - gap.from + 1, 0) +
-      coverage.volumeGaps.reduce((sum, gap) => sum + gap.to - gap.from + 1, 0) + coverage.unresolved + coverage.missingTail;
+      [...coverage.volumeGaps, ...coverage.partGaps].reduce((sum, gap) => sum + gap.to - gap.from + 1, 0) + coverage.unresolved + coverage.missingTail;
     return { ...choice, missing, latest: coverage.lastAvailable ?? 0 };
   }).sort((a, b) => a.missing - b.missing || b.latest - a.latest || b.chapters.length - a.chapters.length || a.series.key.localeCompare(b.series.key));
 }

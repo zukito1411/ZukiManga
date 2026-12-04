@@ -30,6 +30,7 @@ function volumeResets(chapters) {
 export function englishChapters(chapters) {
   chapters = chapters.filter(chapter => chapter.language === 'en' && chapter.id &&
     ((Number.isInteger(chapter.pages) && chapter.pages > 0) || (chapter.readable === true && chapter.pages === null)));
+  if (chapters.length === 1 && !chapters[0].number && /\bone[ -]?shot\b/i.test(chapters[0].title ?? '')) chapters = [{ ...chapters[0], number: '1' }];
   const resets = volumeResets(chapters);
   const editions = new Map();
   for (const chapter of chapters) {
@@ -47,7 +48,7 @@ export function chapterCoverage(chapters, expectedLastChapter) {
   for (const chapter of chapters) {
     const number = Number(chapter.number);
     if (!/^\d+(?:\.\d+)?$/.test(chapter.number ?? '') || !Number.isFinite(number)) {
-      if (!/\b(?:extra|special|bonus|prologue|epilogue|omake|side story)\b/i.test(chapter.title ?? '')) unresolved++;
+      if (!/\b(?:extras?|special|bonus|prologue|epilogue|omake|side stor(?:y|ies)|afterword|foreword|postscript|illustrations?|credits|author[’']?s? notes?|character profiles?|volume covers?)\b/i.test(chapter.title ?? '')) unresolved++;
       continue;
     }
     const volume = resets ? numberKey(chapter.volume) : '';
@@ -56,6 +57,7 @@ export function chapterCoverage(chapters, expectedLastChapter) {
   }
   const gaps = [];
   const volumeGaps = [];
+  const partGaps = [];
   const namedVolumes = [...new Set(chapters.map(row => row.volume).filter(value => /^\d+$/.test(value ?? '')).map(Number))];
   const firstVolume = namedVolumes.filter(value => value >= 1).sort((a, b) => a - b)[0];
   if (!resets && firstVolume > 1) volumeGaps.push({ from: 1, to: firstVolume - 1 });
@@ -69,8 +71,23 @@ export function chapterCoverage(chapters, expectedLastChapter) {
         previousVolume = current;
       }
     }
-    // A decimal extra cannot stand in for a missing main chapter.
-    const numbers = [...values].filter(number => number >= 1 && Number.isInteger(number)).sort((a, b) => a - b);
+    const whole = new Set([...values].filter(number => number >= 1 && Number.isInteger(number)));
+    const parts = new Map();
+    for (const number of values) {
+      const main = Math.floor(number), part = Number(String(number).split('.')[1]);
+      if (main < 1 || whole.has(main) || !part) continue;
+      if (!parts.has(main)) parts.set(main, new Set());
+      parts.get(main).add(part);
+    }
+    for (const [main, values] of parts) {
+      const ordered = [...values].sort((a, b) => a - b); let previous = 0;
+      for (const part of ordered) {
+        if (part > previous + 1) partGaps.push({ volume, chapter: main, from: previous + 1, to: part - 1 });
+        previous = part;
+      }
+      if (ordered[0] === 1 && ordered.length === ordered.at(-1)) whole.add(main);
+    }
+    const numbers = [...whole].sort((a, b) => a - b);
     const latest = Math.max(...values);
     let previous = 0;
     for (const number of numbers) {
@@ -83,8 +100,8 @@ export function chapterCoverage(chapters, expectedLastChapter) {
   const expected = Number(expectedLastChapter);
   const expectedLast = expectedLastChapter != null && expectedLastChapter !== '' && Number.isFinite(expected) ? expected : null;
   const missingTail = Math.max(0, (expectedLast ?? 0) - (lastAvailable ?? 0));
-  return { available: chapters.length, gaps, volumeGaps, unresolved, lastAvailable, expectedLast, missingTail,
-    complete: lastAvailable >= 1 && !gaps.length && !volumeGaps.length && !unresolved && missingTail === 0 };
+  return { available: chapters.length, gaps, volumeGaps, partGaps, unresolved, lastAvailable, expectedLast, missingTail,
+    complete: lastAvailable >= 1 && !gaps.length && !volumeGaps.length && !partGaps.length && !unresolved && missingTail === 0 };
 }
 
 export async function loadEnglishChapters(fetchPage, { maxPages = 100 } = {}) {

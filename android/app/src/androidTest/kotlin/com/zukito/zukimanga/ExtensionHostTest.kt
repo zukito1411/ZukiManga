@@ -96,9 +96,12 @@ class ExtensionHostTest {
             assertEquals(1, found.getJSONArray("items").length())
             val item = JSONObject(json("item?provider=katana&id=$type.42"))
             assertEquals(type, item.getString("type"))
+            val beforeProbe = requests.size
             assertTrue(JSONObject(json("availability?provider=katana&id=$type.42")).getBoolean("readable"))
+            val catalogProbe = requests.drop(beforeProbe)
+            assertEquals("Catalog only needs an opening manifest and one actual image after the full index", 2, catalogProbe.size)
             assertTrue(item.getJSONArray("genres").toString().contains("Slice of Life"))
-            assertTrue(requests.any { it.contains("/manga/$type.42/c2") })
+            assertFalse(catalogProbe.any { it.contains("/manga/$type.42/c2") })
             assertEquals("Native English fixture.", item.getString("description"))
             val index = JSONArray(json("chapters?provider=katana&id=$type.42"))
             assertEquals(3, index.length())
@@ -124,7 +127,8 @@ class ExtensionHostTest {
         val included = requests.drop(previousRequests).mapNotNull { Uri.parse(it).getQueryParameter("include") }.flatMap { it.split('_') }
         assertTrue(included.contains("romance")); assertFalse(included.contains("action"))
         assertFalse(JSONObject(json("availability?provider=katana&id=unknown.42")).getBoolean("readable"))
-        assertFalse(JSONObject(json("availability?provider=katana&id=broken-middle.42")).getBoolean("readable"))
+        assertTrue(JSONObject(json("availability?provider=katana&id=broken-middle.42")).getBoolean("readable"))
+        assertFalse(JSONObject(json("availability?provider=katana&id=broken-middle.42&deep=1")).getBoolean("readable"))
 
         for (provider in listOf("hub", "read")) {
             val found = JSONObject(json("search?provider=$provider&type=manhwa&q=Native"))

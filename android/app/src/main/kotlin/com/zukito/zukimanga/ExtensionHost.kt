@@ -278,9 +278,9 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         return JSONObject().put("items", items).put("total", (page - 1) * 15 + items.length()).put("hasNext", result.hasNextPage).put("estimated", true)
     }
     private fun chapterNumber(provider: String, chapter: SChapter): String? =
-        Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(chapter.name)?.groupValues?.get(1)
+        (if (provider == "katana") Regex("\\.c(\\d+(?:\\.\\d+)?)$").find(sourceId(provider, chapter.url, true))?.groupValues?.get(1) else null)
+            ?: Regex("(?:chapter|episode|ch\\.?|ep\\.?|#)\\s*(?:no\\.?\\s*)?(\\d+(?:\\.\\d+)?)", RegexOption.IGNORE_CASE).find(chapter.name)?.groupValues?.get(1)
             ?: Regex("^\\s*(\\d+(?:\\.\\d+)?)\\s*$").find(chapter.name)?.groupValues?.get(1)
-            ?: (if (provider == "katana") Regex("\\.c(\\d+(?:\\.\\d+)?)$").find(sourceId(provider, chapter.url, true))?.groupValues?.get(1) else null)
             ?: chapter.chapter_number.takeIf { it.isFinite() && it >= 0 }?.let { java.math.BigDecimal(it.toString()).stripTrailingZeros().toPlainString() }
     private fun chaptersJson(provider: String, id: String, snapshot: Snapshot): JSONArray {
         val rows = JSONArray()
@@ -335,17 +335,17 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             response.isSuccessful && response.body.byteStream().use { imageMime(imagePrefix(it)) != null }
         }
     }
-    private fun available(provider: String, id: String, title: String): JSONObject {
+    private fun available(provider: String, id: String, title: String, deep: Boolean): JSONObject {
         val data = snapshot(provider, id, title)
         if (!supported(data.manga) || data.chapters.isEmpty() || format(provider, data.manga).isBlank()) return JSONObject().put("readable", false)
         val ordered = data.chapters.sortedBy { chapterNumber(provider, it)?.toDoubleOrNull() ?: Double.MAX_VALUE }
-        // Inspect the opening, middle and ending manifests, including both image boundaries.
-        // The UI checks every index entry for continuity before publishing the title.
-        val probes = listOf(ordered.first(), ordered[ordered.size / 2], ordered.last()).distinctBy { it.url }
+        // Catalogs load the full index plus an opening manifest/image. Deeper probes are explicit,
+        // and every chapter's manifest/images are checked when read. Keep this out of browse latency.
+        val probes = (if (deep) listOf(ordered.first(), ordered[ordered.size / 2], ordered.last()) else listOf(ordered.first())).distinctBy { it.url }
         val readable = probes.all { chapter ->
             runCatching {
                 val material = pages(provider, chapter)
-                listOf(material.first(), material.last()).distinctBy { it.imageUrl }.all { imageIsReadable(provider, it) }
+                (if (deep) listOf(material.first(), material.last()) else listOf(material.first())).distinctBy { it.imageUrl }.all { imageIsReadable(provider, it) }
             }.getOrDefault(false)
         }
         if (!readable) return JSONObject().put("readable", false)
@@ -361,7 +361,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             val result: Any = when(uri.path) {
                 "/extensions/status" -> JSONObject().put("name", source(provider).name).put("sourceId", source(provider).id.toString()).put("version", entry(provider).getString("version")).put("engine", "Keiyoushi extension").put("verified", true)
                 "/extensions/search" -> search(provider, uri)
-                "/extensions/availability" -> available(provider, id, uri.getQueryParameter("title").orEmpty())
+                "/extensions/availability" -> available(provider, id, uri.getQueryParameter("title").orEmpty(), uri.getQueryParameter("deep") == "1")
                 "/extensions/item" -> {
                     val data = snapshot(provider, id, uri.getQueryParameter("title").orEmpty())
                     check(supported(data.manga)) { "This title is outside the supported catalog." }

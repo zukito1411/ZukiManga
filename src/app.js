@@ -182,6 +182,8 @@ function skeleton(count = 6) {
   return `<div class="card-grid skeleton" role="status" aria-label="Loading titles">${'<div><div></div><span></span><span></span></div>'.repeat(count)}</div>`;
 }
 
+const cardsSignature = items => items.map(item => [item.key, item.title, item.cover, item.type, item.year, item.availableChapters]);
+
 function state(glyph, title, detail, controls = '') {
   return `<div class="empty">${icon(glyph, 32)}<h2>${esc(title)}</h2><p>${esc(detail)}</p>${controls}</div>`;
 }
@@ -208,9 +210,13 @@ async function discover(ticket) {
   await Promise.all(discoverRows.map(async ([type, provider]) => {
     const options = { type, provider, size: 6 };
     const useReadingSources = extraSourcesEnabled && provider === 'kitsu';
+    let lastPaint;
     const renderShelf = rows => {
       if (ticket !== renderNumber) return;
       const sample = type === 'comics' ? [pepperSeries, ...rows.slice(0, 5)] : rows.slice(0, 6);
+      const signature = JSON.stringify(cardsSignature(sample));
+      if (signature === lastPaint) return;
+      lastPaint = signature;
       main.querySelector('[data-shelf="' + type + '"]').innerHTML = sample.length
         ? cards(sample) : state(type, 'Find your next chapter', 'Explore another category or your library.');
     };
@@ -254,8 +260,12 @@ function pager(page, results, pageKey = 'page') {
 }
 
 async function resultSection(element, options, ticket, pageKey) {
+  let lastPaint;
   const paint = result => {
     if (ticket !== renderNumber) return;
+    const signature = JSON.stringify([cardsSignature(result.items), result.hasNext]);
+    if (signature === lastPaint) return;
+    lastPaint = signature;
     element.innerHTML = `<div class="results-meta"><span>ZukiManga catalog</span><span>${result.items.length.toLocaleString()} titles</span></div>
       ${result.items.length ? cards(result.items) : state('book', 'Find your next chapter', 'Explore another title, category or your library.')}
       ${pager(options.page, result, pageKey)}`;

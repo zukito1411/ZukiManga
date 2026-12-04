@@ -7,6 +7,7 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
   const cache = new Map(), profiles = new Map(), indexes = new Map(), proofs = new Map(), resolutions = new Map(), health = new Map();
   const waiting = [], activeProviders = new Map(); let activeProofs = 0;
   function drainProofs() {
+    for (let i = waiting.length - 1; i >= 0; i--) if (waiting[i].deadline <= now()) waiting.splice(i, 1)[0].resolve(null);
     while (activeProofs < 4) {
       const at = waiting.findIndex(task => (activeProviders.get(task.provider) || 0) < 2);
       if (at < 0) break;
@@ -17,7 +18,7 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
       });
     }
   }
-  const materialTask = (provider, work) => new Promise((resolve, reject) => { waiting.push({ provider, work, resolve, reject }); drainProofs(); });
+  const materialTask = (provider, work, deadline) => new Promise((resolve, reject) => { waiting.push({ provider, work, deadline, resolve, reject }); drainProofs(); });
   const put = (map, key, value, max = 80) => { if (map.size >= max) map.delete(map.keys().next().value); map.set(key, value); return value; };
   const healthy = provider => (health.get(provider)?.until ?? 0) <= now();
   async function request(url) {
@@ -43,11 +44,13 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     if (!refresh && existing?.until > now()) return existing.promise;
     const promise = (async () => {
       for (let attempt = 0; ; attempt++) {
-        try { const value = await request(url.href); health.delete(provider); return value; }
+        try { const value = await request(url.href); if (action === 'search') health.delete(provider); return value; }
         catch (error) {
-          if (attempt === 0 && error.transient !== false) { if (retryDelay) await new Promise(resolve => setTimeout(resolve, retryDelay)); continue; }
-          const failures = (health.get(provider)?.failures ?? 0) + 1;
-          health.set(provider, { failures, until: failures >= 2 ? now() + 30000 : 0 });
+          if (action !== 'availability' && attempt === 0 && error.transient !== false) { if (retryDelay) await new Promise(resolve => setTimeout(resolve, retryDelay)); continue; }
+          if (action === 'search') {
+            const failures = (health.get(provider)?.failures ?? 0) + 1;
+            health.set(provider, { failures, until: failures >= 2 ? now() + 30000 : 0 });
+          }
           cache.delete(key); throw error;
         }
       }
@@ -93,10 +96,9 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     if (existing?.until > now()) return existing.value;
     return chapterRows(await call('chapters', original.provider, { id: original.id }), original);
   }
-  async function available(original) {
+  async function available(original, { deadline = Infinity } = {}) {
     const existing = proofs.get(original.key);
-    if (existing?.until > now() && healthy(original.provider)) return existing.promise;
-    if (!healthy(original.provider)) return null;
+    if (existing?.until > now()) return existing.promise;
     const promise = materialTask(original.provider, async () => {
       const data = await call('availability', original.provider, { id: original.id, title: original.title });
       if (data.readable !== true) return null;
@@ -104,10 +106,10 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
       if (!rows.length || !Number.isFinite(data.verifiedAt)) return null;
       const verified = remember({ ...detail, chapterAvailability: 'verified', chapterCoverage: chapterCoverage(rows), availableChapters: rows.length, verifiedAt: data.verifiedAt });
       return { series: verified, chapters: rows };
-    }).catch(() => { proofs.delete(original.key); return null; });
+    }, deadline).catch(() => { proofs.delete(original.key); return null; });
     put(proofs, original.key, { until: now() + 180000, promise }, 60);
     const result = await promise;
-    if (!result) put(proofs, original.key, { until: now() + 20000, promise: Promise.resolve(null) });
+    if (!result) put(proofs, original.key, { until: now() + (now() >= deadline ? 1000 : 20000), promise: Promise.resolve(null) });
     return result;
   }
   async function alternatives(original, providers = automaticSources(original.type)) {

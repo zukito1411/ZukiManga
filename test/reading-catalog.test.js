@@ -97,3 +97,47 @@ test('an incomplete catalog entry can discover a complete matching backup on ano
  const result = await engine.search({ type:'manhwa' });
  assert.equal(result.items.length, 1); assert.equal(result.items[0].availableChapters, 100); assert.equal(result.items[0].provider, 'read');
 });
+
+const unique = (n, numbers = [1, 2]) => {
+ const value = choice('katana', numbers, 'Story ' + n);
+ value.series.id = 'story-' + n + '.42'; value.series.key = 'katana:' + value.series.id;
+ value.chapters = rows(value.series, numbers); return value;
+};
+test('filtered provider pages are backfilled, and the next logical page resumes without repeats or skips', async () => {
+ const values = [null, unique(1, [98, 99]), unique(2, [1, 3]), ...Array.from({ length: 8 }, (_, i) => unique(i + 3))];
+ const pages = { 1: values.slice(1, 3), 2: values.slice(3, 8), 3: values.slice(8) }, calls = [];
+ const reader = { search: async (_, { page }) => { calls.push(page); return { items: pages[page].map(value => value.series), hasNext: page < 3 }; },
+  available: async item => values.find(value => value?.series.key === item.key) };
+ const engine = createReadableCatalog({ reader, providersFor: () => ['katana'], budget: 500, storage: { getItem: () => null } });
+ const first = await engine.search({ type: 'manhwa', size: 3 });
+ assert.deepEqual(first.items.map(item => item.title), ['Story 3', 'Story 4', 'Story 5']);
+ const second = await engine.search({ type: 'manhwa', size: 3, page: 2 });
+ assert.deepEqual(second.items.map(item => item.title), ['Story 6', 'Story 7', 'Story 8']);
+ assert.deepEqual(calls, [1, 2, 2, 3]);
+});
+
+test('a full page finishes without waiting for an unresponsive provider or starting unnecessary repairs', async () => {
+ const bad = unique(1, [99, 100]), good = unique(2); let repairs = 0;
+ const reader = { search: async provider => provider === 'read' ? new Promise(() => {}) : { items: [bad.series, good.series], hasNext: true },
+  available: async item => item.key === bad.series.key ? bad : good,
+  resolve: () => { repairs++; return new Promise(() => {}); } };
+ const engine = createReadableCatalog({ reader, providersFor: () => ['katana', 'read'], budget: 500, storage: { getItem: () => null } });
+ const start = Date.now(), result = await engine.search({ type: 'manhwa', size: 1 });
+ assert.equal(result.items[0].title, 'Story 2'); assert.equal(repairs, 0); assert.ok(Date.now() - start < 200);
+});
+
+test('verified shelves survive app restart and a temporary source outage without repeating cold verification', async () => {
+ const store = new Map(), storage = { getItem: key => store.get(key), setItem: (key, value) => store.set(key, value) };
+ const value = unique(1); let clock = Date.now(), searches = 0;
+ const reader = { healthy: () => false, search: async () => { searches++; return { items: [value.series], hasNext: false }; }, available: async () => value };
+ const make = current => createReadableCatalog({ reader: current, now: () => clock, providersFor: () => ['katana'], storage, budget: 100 });
+ await make(reader).search({ type: 'manhwa', size: 1 });
+ const warm = await make(reader).search({ type: 'manhwa', size: 1 });
+ assert.equal(warm.items.length, 1); assert.equal(searches, 1);
+ clock += 16 * 60 * 1000;
+ const offline = await make({ ...reader, search: async () => { throw Error('offline'); } }).search({ type: 'manhwa', size: 1 });
+ assert.equal(offline.items[0].title, 'Story 1');
+ const changed = unique(1, [1]);
+ const incomplete = await make({ ...reader, available: async () => changed }).search({ type: 'manhwa', size: 1 });
+ assert.deepEqual(incomplete.items, []);
+});

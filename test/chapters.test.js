@@ -77,3 +77,13 @@ test('missing volume metadata cannot put chapter 3 ahead of chapter 1 or create 
   assert.deepEqual(rows.map(row => row.id), ['one', 'two', 'three']);
   assert.deepEqual(chapterCoverage(rows).gaps, []);
 });
+
+test('consecutive split chapters and named extras do not hide a readable complete index', () => {
+ const rows = [1.1, 1.2, 2.1, 2.2, 3].map(n => chapter('c' + n, String(n)));
+ rows.push({ ...chapter('note', null), title: "Author's notes" }, { ...chapter('after', null), title: 'Afterword' });
+ assert.equal(chapterCoverage(rows).complete, true);
+ assert.equal(chapterCoverage(rows.filter(row => row.number !== '1.1')).complete, false);
+ assert.equal(chapterCoverage([1.1, 1.3, 2].map(n => chapter('c' + n, String(n)))).complete, false);
+ const one = englishChapters([{ ...chapter('single', null), title: 'One-shot' }]);
+ assert.equal(chapterCoverage(one).complete, true); assert.equal(one[0].number, '1');
+});
