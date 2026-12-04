@@ -549,13 +549,13 @@ async function openReader(ticket) {
   paintReader();
 }
 
-function showChapter(result, failedProviders = new Set()) {
+function showChapter(result, failedProviders = new Set(), refreshedProviders = new Set()) {
   const { series, current, next, pages } = result;
   const item = { ...series, id: current.id, key: current.key, seriesKey: series.key, feedPage: current.feedPage, chapterLanguage: 'en',
     editionKeys: series.editionKeys, title: series.title + ' · ' + current.title };
   remember([series]);
   const index = Math.min(pages.length - 1, library.progress[item.key]?.index ?? 0);
-  reader = { item, urls: pages, index, nextEpisode: next, series, chapter: current, chapterIndex: result.index ?? [], failedProviders };
+  reader = { item, urls: pages, index, nextEpisode: next, series, chapter: current, chapterIndex: result.index ?? [], failedProviders, refreshedProviders };
   document.title = 'Reading ' + item.title + ' · ZukiManga';
   paintReader();
 }
@@ -572,13 +572,24 @@ async function openSourceReader(key, ticket) {
 async function recoverChapter(current) {
   if (reader !== current || current.recovering || !current.chapter) return;
   current.recovering = true;
+  if (!current.refreshedProviders.has(current.series.provider)) {
+    current.refreshedProviders.add(current.series.provider);
+    try {
+      const refreshed = await sourceReader.chapter(current.item.key, { refresh: true });
+      if (reader !== current) return;
+      if (refreshed.series.provider !== current.series.provider) current.failedProviders.add(current.series.provider);
+      current.observer?.disconnect(); current.restoreObserver?.disconnect(); current.resumeController?.abort();
+      showChapter(refreshed, current.failedProviders, current.refreshedProviders);
+      return;
+    } catch { /* Continue with another exact edition. */ }
+  }
   current.failedProviders.add(current.series.provider);
   try {
     const replacement = await sourceReader.fallbackChapter(current.series, current.chapter,
       { exclude: [...current.failedProviders], index: current.chapterIndex });
     if (reader !== current) return;
     current.observer?.disconnect(); current.restoreObserver?.disconnect(); current.resumeController?.abort();
-    showChapter(replacement, current.failedProviders);
+    showChapter(replacement, current.failedProviders, current.refreshedProviders);
   } catch {
     if (reader === current) location.hash = '#/browse/' + current.series.type;
   }
