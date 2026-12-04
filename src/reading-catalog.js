@@ -89,7 +89,7 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
         const state = states[provider];
         for (let fetched = 0; fetched < maxPages && !closed && !state.exhausted && now() < end; fetched++) {
           let response;
-          try { response = await reader.search(provider, { ...options, page: state.page }); }
+          try { response = await reader.search(provider, { ...options, page: state.page, deadline: end }); }
           catch { state.failed = true; failed.push(provider); return; }
           if (closed) return;
           state.known = true; if (!sources.includes(provider)) sources.push(provider);
@@ -119,7 +119,7 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
         // Repairs follow normal candidates; an incomplete title cannot hold up usable titles.
         for (const item of repairs) {
           if (closed || now() >= end || !reader.resolve) break;
-          const resolved = await reader.resolve(item, { discover: true }).catch(() => null);
+          const resolved = await reader.resolve(item, { discover: true, deadline: end }).catch(() => null);
           if (!closed && resolved) resolved.choices.forEach(accept);
           if (groups.filter(group => group.item).length >= size) break;
         }

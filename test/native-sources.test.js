@@ -114,3 +114,10 @@ test('expired catalog jobs are removed from the shared verification queue before
  assert.equal(checks, 2); clock = 10; releases.forEach(release => release());
  await Promise.all(jobs); assert.equal(checks, 2);
 });
+
+test('expired backup discovery cannot begin new provider or material requests', async () => {
+ let requests = 0;
+ const reader = createNativeSources({ base, now: () => 10, fetcher: async () => { requests++; return Response.json({ readable:false, items:[], hasNext:false }); } });
+ await assert.rejects(reader.resolve(title, { discover:true, deadline:5 }), /No readable English edition/);
+ assert.equal(requests, 0);
+});
