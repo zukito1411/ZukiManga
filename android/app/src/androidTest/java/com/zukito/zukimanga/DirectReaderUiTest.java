@@ -47,7 +47,7 @@ public class DirectReaderUiTest {
         var context = instrumentation.getTargetContext();
         MainActivity activity = (MainActivity) instrumentation.startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         Field field = MainActivity.class.getDeclaredField("web"); field.setAccessible(true); web = (WebView) field.get(activity);
-        AtomicBoolean offline = new AtomicBoolean(false);
+        AtomicBoolean offline = new AtomicBoolean(false), emptyPrimary = new AtomicBoolean(false);
         AtomicInteger firstFailure = new AtomicInteger(1);
         var requests = new CopyOnWriteArrayList<String>();
         byte[] png;
@@ -68,17 +68,22 @@ public class DirectReaderUiTest {
                     if (offline.get()) return response("text/plain", 503, new byte[0]);
                     if (path.endsWith(".png") || path.endsWith(".jpg") || path.endsWith(".jpeg")) return response("image/png", 200, png);
                     boolean pill = "mangapill.com".equals(url.getHost());
-                    String title = "Bofuri (emulator fixture)", html;
+                    String format = path.contains("manhwa") ? "Manhwa" : path.contains("manhua") ? "Manhua" : "Manga";
+                    String include = url.getQueryParameter("include");
+                    if (path.contains("/page/") && include != null) { if (include.contains("manhwa")) format = "Manhwa"; else if (include.contains("manhua")) format = "Manhua"; }
+                    String seriesId = format.equals("Manga") ? "bofuri.42" : "fixture-" + format.toLowerCase(java.util.Locale.ROOT) + ".43";
+                    String title = format.equals("Manga") ? "Bofuri (emulator fixture)" : format + " (emulator fixture)", html;
                     if (pill && path.equals("/search")) html = "<a href='/manga/2010/bofuri'><img data-src='https://cdn.readdetectiveconan.com/fixture/cover.png'>" + title + "</a>";
-                    else if (!pill && path.contains("/page/")) html = "<div id='book_list'><div class='item'><h3><a href='/manga/bofuri.42'>" + title + "</a></h3><img src='/fixture/cover.png'><div class='genres'><a>Manga</a></div></div></div>";
+                    else if (!pill && path.contains("/page/") && emptyPrimary.get()) html = "<div id='book_list'></div>";
+                    else if (!pill && path.contains("/page/")) html = "<div id='book_list'><div class='item'><h3><a href='/manga/" + seriesId + "'>" + title + "</a></h3><img src='/fixture/cover.png'><div class='genres'><a>"+format+"</a></div></div></div>";
                     else if (path.startsWith("/chapters/")) html = "<picture><img data-src='https://cdn.readdetectiveconan.com/fixture/1.png'></picture><picture><img data-src='https://cdn.readdetectiveconan.com/fixture/2.png'></picture>";
                     else if (path.matches(".*/c[0-9.]+")) html = "<div data-pages='2'></div><script>var imgs=['https://i1.mangakatana.com/fixture/1.png','https://i1.mangakatana.com/fixture/2.png'];obj.attr('data-src',imgs[i]);</script>";
                     else {
                         if (firstFailure.getAndDecrement() > 0) return response("text/plain", 503, new byte[0]);
                         StringBuilder chapters = new StringBuilder();
-                        for (int n : pill ? new int[]{4,3,2,1} : new int[]{3,1}) chapters.append("<a href='").append(pill ? "/chapters/2010-"+n+"/bofuri-chapter-"+n : "/manga/bofuri.42/c"+n).append("'>Chapter ").append(n).append("</a>");
+                        for (int n : new int[]{4,3,2,1}) chapters.append("<a href='").append(pill ? "/chapters/2010-"+n+"/bofuri-chapter-"+n : "/manga/"+seriesId+"/c"+n).append("'>Chapter ").append(n).append("</a>");
                         html = pill ? "<h1>"+title+"</h1><div>Type Manga</div><meta property='og:image' content='https://cdn.readdetectiveconan.com/fixture/cover.png'>"+chapters :
-                            "<div class='media'><div class='cover'><img src='/fixture/cover.png'></div><div class='info'><h1 class='heading'>"+title+"</h1><div class='genres'><a>Manga</a></div><div class='alt_name'>Bofuri</div><div class='summary'>Emulator fixture. Not live manga content.</div></div></div><div class='chapters'>"+chapters+"</div>";
+                            "<div class='media'><div class='cover'><img src='/fixture/cover.png'></div><div class='info'><h1 class='heading'>"+title+"</h1><div class='genres'><a>"+format+"</a><a>Action</a></div><div class='alt_name'>Bofuri</div><div class='summary'>Emulator fixture. Not live manga content.</div></div></div><div class='chapters'>"+chapters+"</div>";
                         html += "<script>window.UNTRUSTED_SOURCE_SCRIPT=true;</script>";
                     }
                     return response("text/html", 200, html.getBytes(StandardCharsets.UTF_8));
@@ -87,13 +92,14 @@ public class DirectReaderUiTest {
             web.loadUrl("https://appassets.androidplatform.net/index.html#/search?q=Bofuri%20emulator%20fixture");
         });
         until("document.querySelectorAll('#series-results .catalog-card').length===1");
-        assertTrue("Title listing must not load chapter HTML", requests.stream().noneMatch(value -> value.contains("/manga/bofuri.42") || value.contains("/manga/2010/bofuri") || value.contains("/chapters/")));
+        assertTrue("Healthy primary must suppress all backups: " + requests, requests.stream().noneMatch(value -> value.contains("mangapill.com/search") && String.valueOf(Uri.parse(value).getQueryParameter("q")).equals("Bofuri emulator fixture")));
+        assertTrue("Only the opening chapter is checked before choosing a title", requests.stream().noneMatch(value -> value.matches(".*/c[234]")));
         long started = System.currentTimeMillis();
         js("document.querySelector('#series-results .catalog-card').click()");
         until("location.hash.startsWith('#/title/') && document.querySelectorAll('.episodes a').length>=2");
         long titleMs = System.currentTimeMillis() - started;
         until("document.querySelectorAll('.episodes a').length===4");
-        assertTrue("Chapters must not be preflighted before reading", requests.stream().noneMatch(value -> value.contains("/chapters/") || value.matches(".*/c[0-9.]+") || value.endsWith("/1.png")));
+        assertTrue("Title opening reuses verified index and does not crawl other chapters", requests.stream().noneMatch(value -> value.contains("/chapters/") || value.matches(".*/c[234]")));
         assertEquals("false", js("window.UNTRUSTED_SOURCE_SCRIPT===true"));
         js("document.querySelector('[data-action=save]').click()");
         js("document.querySelectorAll('.episodes a')[1].click()");
@@ -115,10 +121,32 @@ public class DirectReaderUiTest {
             js("document.querySelector('.episodes a').click()");
             until("location.hash.startsWith('#/reader/') && document.querySelector('.reading-page img')?.naturalWidth>0");
         }
+        // A fresh WebView JS session must reuse the verified shelf/index rather than re-scrape.
+        long listRequests = requests.stream().filter(value -> value.contains("/page/")).count();
+        js("location.hash='#/search?q=Bofuri%20emulator%20fixture';location.reload()");
+        until("document.querySelectorAll('#series-results .catalog-card').length===1");
+        assertEquals(listRequests, requests.stream().filter(value -> value.contains("/page/")).count());
+        // An empty primary query enables the second provider, with one matching result.
+        emptyPrimary.set(true);
+        js("location.hash='#/search?q=Backup%20emulator%20fixture'");
+        until("document.querySelectorAll('#series-results .catalog-card').length===1 && decodeURIComponent(document.querySelector('#series-results .catalog-card').hash).includes('pill:')");
+        js("document.querySelector('#series-results .catalog-card').click()");
+        until("document.querySelectorAll('.episodes a').length===4");
+        assertEquals("true", js("location.hash.startsWith('#/title/')"));
+        // Discover, Browse and Search all retain genre controls; Discover changes stay on Discover.
+        emptyPrimary.set(false);
+        js("location.hash='#/'"); until("!!document.querySelector('select[data-filter=genre]')");
+        until("['manga','manhwa','manhua'].every(type=>document.querySelectorAll('[data-shelf='+type+'] .catalog-card').length===1)");
+        assertEquals("true", js("['manga','manhwa','manhua'].every(type=>[...document.querySelectorAll('[data-shelf='+type+'] .card-meta')].every(el=>el.innerText.toLowerCase().startsWith(type)))"));
+        js("document.querySelector('select[data-filter=genre]').value='action';document.querySelector('select[data-filter=genre]').dispatchEvent(new Event('change',{bubbles:true}))");
+        until("location.hash.startsWith('#/?') && location.hash.includes('genre=action') && !!document.querySelector('.hero') && document.querySelector('select[data-filter=genre]').value==='action'");
+        js("location.hash='#/browse/manhwa'"); until("document.querySelector('.page-head h1')?.innerText==='Manhwa' && !!document.querySelector('select[data-filter=genre]')");
+        js("location.hash='#/browse/manhua'"); until("document.querySelector('.page-head h1')?.innerText==='Manhua' && !!document.querySelector('select[data-filter=genre]')");
+        until("document.querySelectorAll('#results .catalog-card').length===1 && document.querySelector('#results .card-meta').innerText.startsWith('Manhua')");
         Bitmap screenshot = instrumentation.getUiAutomation().takeScreenshot();
         try (var output = new FileOutputStream(new File(context.getFilesDir(), "direct-reader-ui.png"))) { screenshot.compress(Bitmap.CompressFormat.PNG,100,output); }
         JSONObject report = new JSONObject().put("network", "synthetic HTTP fixtures in real Android WebView").put("titleVisibleMs",titleMs)
-            .put("recoveryWithoutRestart",true).put("repeatedReadingNavigation",true).put("requests",requests.size());
+            .put("recoveryWithoutRestart",true).put("repeatedReadingNavigation",true).put("primarySuppressesBackups",true).put("verifiedCacheAfterReload",true).put("secondProviderFallback",true).put("discoverGenreControl",true).put("strictDiscoverFormats",true).put("requests",requests.size());
         try (var output = new FileOutputStream(new File(context.getFilesDir(), "direct-reader-ui.json"))) { output.write(report.toString().getBytes(StandardCharsets.UTF_8)); }
         activity.finish();
     }

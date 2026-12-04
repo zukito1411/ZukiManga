@@ -33,6 +33,7 @@ public final class MainActivity extends Activity {
     private static final String AGENT = "ZukiManga/1.0 (Android; https://github.com/zukito1411/ZukiManga)";
     private static final int FILE_REQUEST = 41;
     private WebView web;
+    private ReaderImageCache imageCache;
     private ValueCallback<Uri[]> fileResult;
 
     @Override public void onCreate(Bundle state) {
@@ -44,6 +45,7 @@ public final class MainActivity extends Activity {
                 insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
             return insets.consumeSystemWindowInsets();
         });
+        imageCache = new ReaderImageCache(getCacheDir());
         web = new WebView(this);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0);
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
@@ -73,7 +75,10 @@ public final class MainActivity extends Activity {
                 String path = request.getUrl().getPath();
                 if ("/native".equals(path)) {
                     String target = request.getUrl().getQueryParameter("url");
-                    return SourcePolicy.allows(target) ? remote(target) : error(403, "Source not allowed");
+                    boolean chapters = "1".equals(request.getUrl().getQueryParameter("chapters"));
+                    boolean probe = "1".equals(request.getUrl().getQueryParameter("probe"));
+                    return SourcePolicy.allows(target) && (!chapters || SourcePolicy.allowsChapterPost(target))
+                        ? remote(target, chapters, probe) : error(403, "Source not allowed");
                 }
                 try {
                     if (path == null || path.contains("..") || path.contains("\\") || path.contains("\0"))
@@ -122,18 +127,21 @@ public final class MainActivity extends Activity {
             Collections.singletonMap("Cache-Control", "no-store"), new ByteArrayInputStream(("{\"error\":\"" + message + "\"}").getBytes(StandardCharsets.UTF_8)));
     }
 
-    private WebResourceResponse remote(String target) {
+    private WebResourceResponse remote(String target) { return remote(target, false, false); }
+    private WebResourceResponse remote(String target, boolean chapters, boolean probe) {
         try {
-            HttpsURLConnection connection = connect(target);
+            String cacheKey = target;
+            if (!chapters) { WebResourceResponse cached = imageCache.get(cacheKey); if (cached != null) return cached; }
+            HttpsURLConnection connection = connect(target, chapters, probe);
             int status = connection.getResponseCode();
             // Validate every redirect destination instead of delegating redirects to the HTTP client.
             for (int redirects = 0; status >= 300 && status < 400 && redirects < 3; redirects++) {
                 String location = connection.getHeaderField("Location");
                 String next = location == null ? "" : new URL(new URL(target), location).toString();
                 connection.disconnect();
-                if (!SourcePolicy.allows(next)) return error(502, "Source redirect refused");
+                if (!SourcePolicy.allows(next) || chapters && !SourcePolicy.allowsChapterPost(next)) return error(502, "Source redirect refused");
                 target = next;
-                connection = connect(target);
+                connection = connect(target, chapters, probe);
                 status = connection.getResponseCode();
             }
             if (status >= 300 && status < 400) { connection.disconnect(); return error(502, "Too many redirects"); }
@@ -154,6 +162,7 @@ public final class MainActivity extends Activity {
             }
             InputStream body = status < 400 ? connection.getInputStream() : connection.getErrorStream();
             if (body == null) body = new ByteArrayInputStream(new byte[0]);
+            if (status == 200 && !chapters && !probe) body = imageCache.capture(cacheKey, mime, connection.getHeaderField("Cache-Control"), connection.getContentLengthLong(), body);
             HttpsURLConnection active = connection;
             InputStream stream = new FilterInputStream(body) {
                 private boolean closed;
@@ -173,12 +182,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private static HttpsURLConnection connect(String target) throws IOException {
+    private static HttpsURLConnection connect(String target, boolean chapters, boolean probe) throws IOException {
         HttpsURLConnection connection = (HttpsURLConnection) new URL(target).openConnection();
         connection.setInstanceFollowRedirects(false);
         connection.setConnectTimeout(10000);
         connection.setReadTimeout(20000);
-        connection.setRequestProperty("User-Agent", AGENT);
+        String host = new URL(target).getHost();
+        connection.setRequestProperty("User-Agent", host.endsWith(".files.wordpress.com") ? System.getProperty("http.agent", AGENT) : AGENT);
+        if (probe) connection.setRequestProperty("Range", "bytes=0-63");
+        if (chapters) {
+            connection.setRequestMethod("POST"); connection.setDoOutput(true); connection.setFixedLengthStreamingMode(0);
+            connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded");
+            connection.setRequestProperty("X-Requested-With", "XMLHttpRequest");
+        }
         String referer = SourcePolicy.referer(target);
         if (referer != null) connection.setRequestProperty("Referer", referer);
         return connection;

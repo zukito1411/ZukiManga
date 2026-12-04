@@ -83,7 +83,7 @@ function listUrl(next = {}) {
   if (sort !== 'popular') params.set('sort', sort);
   if (selectedGenre(genre) && (kind === 'search' || type !== 'comics')) params.set('genre', genre);
   if (source !== defaultSource) params.set('source', source);
-  const path = kind === 'search' ? '#/search' : '#/browse/' + type;
+  const path = kind === 'discover' ? '#/' : kind === 'search' ? '#/search' : '#/browse/' + type;
   return path + (params.size ? '?' + params : '');
 }
 
@@ -203,13 +203,14 @@ async function discover(ticket) {
     <div class="hero-actions">${link('#/browse/manga', 'Browse manga', 'arrow', 'button primary')}${link('#/browse/comics', 'Read comics', 'book', 'button hero-secondary')}</div></div>
     </section>
     <div class="discover-tabs">${categoryTabs()}</div>
+    ${controls()}
     ${last.length ? `<section class="shelf"><div class="shelf-head"><h2>Continue reading</h2>${link('#/library', 'My library', 'arrow', 'text-link')}</div>${cards(last, { resume: true })}</section>` : ''}
     ${discoverRows.map(([type, , heading]) => `<section class="shelf" aria-labelledby="shelf-${type}">
-      <div class="shelf-head"><h2 id="shelf-${type}">${heading}</h2>${link('#/browse/' + type, 'View all', 'arrow', 'text-link')}</div>
+      <div class="shelf-head"><h2 id="shelf-${type}">${heading}</h2>${link(listUrl({ kind: 'browse', type, query: '', page: 1 }), 'View all', 'arrow', 'text-link')}</div>
       <div data-shelf="${type}">${skeleton()}</div></section>`).join('')}
     <footer class="footer">${action('about', 'About ZukiManga', 'info', 'quiet')}</footer>`;
   await Promise.all(discoverRows.map(async ([type, provider]) => {
-    const options = { type, provider, size: 6 };
+    const options = { type, provider, size: 6, ...(type !== 'comics' ? { genre: view.genre, sort: view.sort } : {}) };
     const useReadingSources = extraSourcesEnabled && provider === 'kitsu';
     let lastPaint;
     const renderShelf = rows => {

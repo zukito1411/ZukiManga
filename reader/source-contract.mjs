@@ -3,6 +3,8 @@ import { chapterCoverage, englishChapters } from '../src/chapters.js';
 export const webSources = {
   katana: { name: 'MangaKatana', url: 'https://mangakatana.com', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
   pill: { name: 'MangaPill', url: 'https://mangapill.com', formats: ['manga'], automatic: true },
+  mread: { name: 'MangaRead', url: 'https://www.mangaread.org', formats: ['manga', 'manhwa', 'manhua'], automatic: true },
+  plus: { name: 'ManhuaPlus', url: 'https://manhuaplus.com', formats: ['manhua', 'manhwa'], automatic: true },
   weeb: { name: 'Weeb Central', url: 'https://weebcentral.com', formats: ['manga', 'manhwa', 'manhua'], automatic: false },
 };
 export const automaticSources = type => Object.keys(webSources).filter(id => webSources[id].automatic && (!type || webSources[id].formats.includes(type)));
@@ -15,6 +17,11 @@ export function sourcePath(provider, id, chapter = false) {
   if (provider === 'pill' && /^(?:\d+(?:-\d+)?)\.[a-z0-9][a-z0-9.-]*$/i.test(id)) {
     const dot = id.indexOf('.');
     return '/' + (chapter ? 'chapters' : 'manga') + '/' + id.slice(0, dot) + '/' + id.slice(dot + 1);
+  }
+  if (['mread', 'plus'].includes(provider)) {
+    const match = String(id).match(chapter ? /^([a-z0-9][a-z0-9-]*)~([a-z0-9][a-z0-9.-]*)$/i : /^([a-z0-9][a-z0-9-]*)$/i);
+    if (match) return '/manga/' + match[1] + '/' + (chapter ? match[2] + '/' : '');
+    throw new Error('Invalid reading source ID.');
   }
   if (provider === 'weeb' && /^[0-9A-HJKMNP-TV-Z]{26}$/.test(id)) return '/' + (chapter ? 'chapters' : 'series') + '/' + id;
   throw new Error('Invalid reading source ID.');
