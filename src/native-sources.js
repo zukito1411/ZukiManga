@@ -63,8 +63,9 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     put(profiles, value.key, { value, until: now() + 180000 });
     return value;
   }
-  function series(value, provider) {
-    if (value?.provider !== provider || value.key !== provider + ':' + value.id || !webSources[provider].formats.includes(value.type)) throw new Error('Invalid reading title.');
+  function series(value, provider, listing = false) {
+    if (value?.provider !== provider || value.key !== provider + ':' + value.id ||
+      !(webSources[provider].formats.includes(value.type) || listing && value.type === '')) throw new Error('Invalid reading title.');
     sourcePath(provider, value.id);
     const title = plainText(value.title);
     if (!title || value.language !== 'en') throw new Error('An English reading title is required.');
@@ -84,13 +85,13 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     if (!webSources[provider] || type && !webSources[provider].formats.includes(type)) return { items: [], total: 0, hasNext: false };
     const result = await call('search', provider, { q: query, page, type, genre: selectedGenre(genre), sort }, { deadline });
     if (!Array.isArray(result.items) || typeof result.hasNext !== 'boolean') throw new Error('Invalid reading catalog.');
-    return { ...result, items: result.items.flatMap(value => { try { return [series(value, provider)]; } catch { return []; } }) };
+    return { ...result, items: result.items.flatMap(value => { try { return [series(value, provider, true)]; } catch { return []; } }) };
   }
   async function item(provider, id, hint = {}) {
     sourcePath(provider, id);
     const existing = profiles.get(provider + ':' + id);
     if (existing?.until > now() && existing.value.chapterAvailability === 'verified') return existing.value;
-    return series(await call('item', provider, { id, title: hint.title || existing?.value.title }), provider);
+    return series(await call('item', provider, { id, title: hint.title || existing?.value.title }), provider, true);
   }
   async function chapters(original) {
     const existing = indexes.get(original.key);
@@ -113,21 +114,27 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     if (!result) put(proofs, original.key, { until: now() + (now() >= deadline ? 1000 : 20000), promise: Promise.resolve(null) });
     return result;
   }
-  async function alternatives(original, providers = automaticSources(original.type), { deadline = Infinity } = {}) {
+  async function alternatives(original, providers = automaticSources(original.type), { deadline = Infinity, satisfied } = {}) {
+    deadline = Math.min(deadline, now() + 18000);
     const queries = [...new Set([original.title, ...(original.aliases ?? [])].filter(Boolean))].slice(0, 2);
-    const completed = []; let closed = false, timer;
+    const completed = []; let closed = false, timer, finish;
+    const sufficient = new Promise(resolve => { finish = () => resolve([]); });
     const pending = Promise.allSettled(providers.filter(provider => provider !== original.provider && healthy(provider)).map(async provider => {
       for (const query of queries) {
-        if (now() >= deadline) return null;
+        if (closed || now() >= deadline) return null;
         const result = await search(provider, { query, type: original.type, deadline });
-        const raw = result.items.filter(value => sameEdition(original, value)).slice(0, 3);
+        if (closed || now() >= deadline) return null;
+        const raw = result.items.filter(value => sameEdition(original, { ...value, type: value.type || original.type })).slice(0, 3);
         const checked = (await Promise.all((raw.length ? raw : result.items.slice(0, 2)).map(value => available(value, { deadline })))).filter(value => value && sameEdition(original, value.series));
-        if (checked.length === 1) { if (!closed) completed.push(checked[0]); return checked[0]; }
+        if (checked.length === 1) {
+          if (!closed) { completed.push(checked[0]); if (satisfied?.(completed)) finish(); }
+          return checked[0];
+        }
         if (checked.length > 1) return null;
       }
       return null;
     }));
-    const results = await Promise.race([pending, new Promise(resolve => { timer = setTimeout(() => resolve([]), Math.max(0, Math.min(timeout * 2, 18000, deadline - now()))); })]);
+    const results = await Promise.race([pending, sufficient, new Promise(resolve => { timer = setTimeout(() => resolve([]), Math.max(0, deadline - now())); })]);
     closed = true; clearTimeout(timer);
     return { choices: completed, failed: results.filter(row => row.status === 'rejected').length };
   }
@@ -141,11 +148,20 @@ export function createNativeSources({ fetcher = (...args) => fetch(...args), bas
     const promise = (async () => {
       const candidates = [original, ...(original.readingOptions ?? []), ...(original.alternativeSources ?? [])].filter(value => webSources[value.provider]);
       const unique = [...new Map(candidates.map(value => [value.key, value])).values()];
-      let choices = (await Promise.all(unique.map(value => available(value, { deadline })))).filter(value => value && (value.series.key === original.key || sameEdition(original, value.series)));
-      const ranked = rankReadingSources(choices, expectedLast)[0];
-      if (discover || !choices.length || (original.readingOptions?.length ?? 0) <= 1 || ranked?.missing > 0) {
+      let choices = [];
+      const complete = () => choices.length > 0 && chapterCoverage(combinedChapters(choices), expectedLast).complete;
+      // A usable primary edition must not wait for duplicate indexes or backup searches.
+      for (const candidate of unique) {
+        const value = await available(candidate, { deadline });
+        if (value && (!original.type || value.series.type === original.type) &&
+          (value.series.key === original.key || sameEdition(original, value.series))) choices.push(value);
+        if (!discover && complete()) break;
+      }
+      if (discover || !complete()) {
         const checked = new Set(choices.map(value => value.series.provider));
-        const extra = await alternatives(original, automaticSources(original.type).filter(provider => !checked.has(provider)), { deadline });
+        const extra = await alternatives(original, automaticSources(original.type).filter(provider => !checked.has(provider)), {
+          deadline, ...(!discover ? { satisfied: extra => chapterCoverage(combinedChapters([...choices, ...extra]), expectedLast).complete } : {}),
+        });
         choices.push(...extra.choices);
       }
       choices = rankReadingSources([...new Map(choices.map(value => [value.series.key, value])).values()], expectedLast);

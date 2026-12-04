@@ -58,7 +58,7 @@ test('a failed chapter automatically opens the same English chapter from a verif
  const row = (item, n) => ({ id:item.provider === 'pill' ? `42-${n}.example-chapter-${n}` : `example.42.c${n}`, key:`source-chapter:${item.provider}:${item.id}:`+(item.provider === 'pill' ? `42-${n}.example-chapter-${n}` : `example.42.c${n}`), seriesKey:item.key, title:'Chapter '+n, number:String(n), language:'en', readable:true, pages:null });
  const reader = createNativeSources({ base, retryDelay:0, fetcher: async value => {
   const url = new URL(value), provider = url.searchParams.get('provider');
-  if (url.pathname.endsWith('/search')) return Response.json({ items:provider === 'pill' ? [title] : [], total:1, hasNext:false });
+  if (url.pathname.endsWith('/search')) return Response.json({ items:provider === 'pill' ? [{ ...title, type:'' }] : [], total:1, hasNext:false });
   if (url.pathname.endsWith('/availability')) return provider === 'pill' ? Response.json({ readable:true, verifiedAt:Date.now(), series:title, chapters:[row(title,1),row(title,2)] }) : Response.json({ readable:false });
   if (url.pathname.endsWith('/item')) return Response.json(provider === 'katana' ? main : title);
   if (url.pathname.endsWith('/chapters')) return Response.json([row(main,1),row(main,2)]);
@@ -120,4 +120,39 @@ test('expired backup discovery cannot begin new provider or material requests', 
  const reader = createNativeSources({ base, now: () => 10, fetcher: async () => { requests++; return Response.json({ readable:false, items:[], hasNext:false }); } });
  await assert.rejects(reader.resolve(title, { discover:true, deadline:5 }), /No readable English edition/);
  assert.equal(requests, 0);
+});
+
+test('a complete primary edition opens without checking known duplicates or searching other providers', async () => {
+ const calls = [];
+ const reader = createNativeSources({ base, fetcher: async value => {
+  const url = new URL(value); calls.push(url);
+  assert.equal(url.pathname, '/extensions/availability'); assert.equal(url.searchParams.get('provider'), 'pill');
+  return Response.json({ readable:true, verifiedAt:Date.now(), series:title, chapters:[chapter(1), chapter(2)] });
+ }});
+ const original = { ...title, readingOptions:[title, { ...title, provider:'read', key:'read:other', id:'other' }] };
+ const result = await reader.resolve(original);
+ assert.deepEqual(result.chapters.map(row => row.number), ['1', '2']); assert.equal(calls.length, 1);
+});
+
+test('an incomplete primary finds a complementary backup without waiting for an unresponsive provider', async () => {
+ const primary = { ...title, provider:'katana', key:'katana:example.42', id:'example.42' }, calls = [];
+ const row = n => ({ ...chapter(n), id:'example.42.c'+n, key:`source-chapter:katana:example.42:example.42.c${n}`, seriesKey:primary.key });
+ const reader = createNativeSources({ base, retryDelay:0, timeout:1000, fetcher: async value => {
+  const url = new URL(value), provider = url.searchParams.get('provider'); calls.push(url);
+  if (url.pathname.endsWith('/search')) {
+   if (provider === 'read') return new Promise(() => {});
+   return Response.json({ items:provider === 'pill' ? [title] : [], hasNext:false });
+  }
+  return Response.json({ readable:true, verifiedAt:Date.now(), series:provider === 'katana' ? primary : title,
+   chapters:provider === 'katana' ? [row(1), row(3)] : [chapter(1), chapter(2), chapter(3)] });
+ }});
+ const start = Date.now(), result = await reader.resolve(primary);
+ assert.deepEqual(result.chapters.map(row => row.number), ['1', '2', '3']); assert.ok(Date.now() - start < 500);
+ assert.ok(calls.some(url => url.pathname.endsWith('/search')));
+});
+
+test('general searches retain unknown formats without labeling them Manga or claiming readable chapters', async () => {
+ const {reader}=fixture({reply:()=>Response.json({items:[{...title,type:''}],hasNext:false})});
+ const result=await reader.search('pill',{query:'Example'});
+ assert.equal(result.items[0].type,''); assert.equal(result.items[0].chapterCoverage,undefined);
 });

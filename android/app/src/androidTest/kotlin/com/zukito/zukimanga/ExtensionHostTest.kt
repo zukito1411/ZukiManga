@@ -43,7 +43,8 @@ class ExtensionHostTest {
                         url.encodedPath.trim('/') == "manga" || url.encodedPath.contains("admin-ajax") || url.queryParameter("s") != null -> card
                         else -> details
                     }
-                    data = html.toByteArray(); mime = "text/html"
+                    val filters = "<div class='genres'><a href='https://www.mangaread.org/manga-genre/manhwa/'>Manhwa</a><a href='https://www.mangaread.org/manga-genre/manhua/'>Manhua</a><a href='https://www.mangaread.org/manga-genre/manga/'>Manga</a><a href='https://www.mangaread.org/manga-genre/action/'>Action</a></div>"
+                    data = (html + filters).toByteArray(); mime = "text/html"
                 }
             } else if (url.host == "mangahub.io" || url.encodedPath.endsWith("graphql")) {
                 val manga = JSONObject().put("title", "Native Manhwa").put("slug", "native-story").put("status", "completed")
@@ -65,7 +66,8 @@ class ExtensionHostTest {
                 val table = chapterNumbers.joinToString("") { "<tr><td class='chapter'><a href='https://mangakatana.com/manga/$storyId/c$it'>Chapter $it</a></td><td class='update_time'>Dec-01-2026</td></tr>" }
                 val formatTag = if (url.encodedPath.contains("unknown")) "" else "<a>$format</a>"
                 val details = "<div class='media'><div class='cover'><img src='/imgs/42.jpg'></div><div class='info'><h1 class='heading'>Native $format</h1><div class='genres'>$formatTag<a>Action</a><a>Slice of Life</a></div><div class='summary'><p>Native English fixture.</p></div><div class='value status'>Completed</div></div></div><table>$table</table>"
-                val catalog = "<div id='book_list'><div class='item'><div class='text'><h3><a href='https://mangakatana.com/manga/$id'>Native $format</a></h3></div><img src='/imgs/42.jpg'></div></div>"
+                val catalogId = if (url.queryParameter("search") == "Unclassified") "unknown.42" else id
+                val catalog = "<div id='book_list'><div class='item'><div class='text'><h3><a href='https://mangakatana.com/manga/$catalogId'>Native $format</a></h3></div><img src='/imgs/42.jpg'></div></div>"
                 val html = when { url.encodedPath.endsWith("broken-middle.42/c2") -> "<p>No material</p>"; chapter -> "<script>var imgs=['https://i1.mangakatana.com/fixture/1.jpg','https://i1.mangakatana.com/fixture/2.jpg'];reader.attr('data-src',imgs[i]);</script>"; url.encodedPath.contains("/page/") -> catalog; else -> details }
                 data = html.toByteArray(); mime = "text/html"
             } else if (url.host == "mangapill.com") {
@@ -92,14 +94,18 @@ class ExtensionHostTest {
             assertTrue(status.getBoolean("verified")); assertEquals("Keiyoushi extension", status.getString("engine"))
         }
         for (type in listOf("manga", "manhwa", "manhua")) {
+            val beforeSearch = requests.size
             val found = JSONObject(json("search?provider=katana&type=$type"))
             assertEquals(1, found.getJSONArray("items").length())
+            assertEquals(type, found.getJSONArray("items").getJSONObject(0).getString("type"))
+            assertFalse(found.getJSONArray("items").getJSONObject(0).has("chapterCoverage"))
+            assertTrue("Search must not fetch title details, chapters or images", requests.drop(beforeSearch).all { Uri.parse(it).path.orEmpty().contains("/page/") })
             val item = JSONObject(json("item?provider=katana&id=$type.42"))
             assertEquals(type, item.getString("type"))
             val beforeProbe = requests.size
             assertTrue(JSONObject(json("availability?provider=katana&id=$type.42")).getBoolean("readable"))
             val catalogProbe = requests.drop(beforeProbe)
-            assertEquals("Catalog only needs an opening manifest and one actual image after the full index", 2, catalogProbe.size)
+            assertEquals("Opening a title probes only its opening manifest and image after the full index", 2, catalogProbe.size)
             assertTrue(item.getJSONArray("genres").toString().contains("Slice of Life"))
             assertFalse(catalogProbe.any { it.contains("/manga/$type.42/c2") })
             assertEquals("Native English fixture.", item.getString("description"))
@@ -126,6 +132,10 @@ class ExtensionHostTest {
         json("search?provider=katana&type=manhwa&genre=romance")
         val included = requests.drop(previousRequests).mapNotNull { Uri.parse(it).getQueryParameter("include") }.flatMap { it.split('_') }
         assertTrue(included.contains("romance")); assertFalse(included.contains("action"))
+        assertEquals("Unclassified text searches must not inherit the requested category", "",
+            JSONObject(json("search?provider=katana&type=manhwa&q=Unclassified")).getJSONArray("items").getJSONObject(0).getString("type"))
+        assertEquals("Unclassified text searches remain searchable without a category", "",
+            JSONObject(json("search?provider=katana&q=Unclassified")).getJSONArray("items").getJSONObject(0).getString("type"))
         assertFalse(JSONObject(json("availability?provider=katana&id=unknown.42")).getBoolean("readable"))
         assertTrue(JSONObject(json("availability?provider=katana&id=broken-middle.42")).getBoolean("readable"))
         assertFalse(JSONObject(json("availability?provider=katana&id=broken-middle.42&deep=1")).getBoolean("readable"))

@@ -13,6 +13,7 @@ import eu.kanade.tachiyomi.source.SourceFactory
 import eu.kanade.tachiyomi.source.model.*
 import eu.kanade.tachiyomi.source.online.HttpSource
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeout
@@ -204,9 +205,11 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
     private fun genreKey(value: String) = when (val key = value.lowercase().replace(Regex("[^a-z0-9]+"), "-").trim('-')) {
         "school" -> "school-life"; "science-fiction", "scifi" -> "sci-fi"; else -> key
     }
-    private fun filters(provider: String, type: String?, genre: String, sort: String): Pair<FilterList, String?> {
+    private data class CatalogFilters(val list: FilterList, val type: String?, val genreApplied: Boolean)
+    private fun filters(provider: String, type: String?, genre: String, sort: String): CatalogFilters {
         val list = source(provider).getFilterList()
         var confirmedType: String? = null
+        var genreApplied = false
         val excludedFormats = mutableSetOf<String>()
         fun adjust(filter: Filter<*>) {
             when(filter) {
@@ -218,13 +221,15 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
                     if (provider in listOf("katana", "read", "hub") && type != null && name in listOf("manhwa", "manhua")) {
                         filter.state = if (type == name) Filter.TriState.STATE_INCLUDE else Filter.TriState.STATE_EXCLUDE
                         if (filter.state == Filter.TriState.STATE_EXCLUDE) excludedFormats.add(name)
+                        else confirmedType = type
                     }
-                    if (genre.isNotBlank() && genreKey(filter.name) == genre) filter.state = Filter.TriState.STATE_INCLUDE
+                    if (name == "manga" && type == "manga") { filter.state = Filter.TriState.STATE_INCLUDE; confirmedType = type }
+                    if (genre.isNotBlank() && genreKey(filter.name) == genre) { filter.state = Filter.TriState.STATE_INCLUDE; genreApplied = true }
                 }
                 is Filter.CheckBox -> {
                     filter.state = false
                     if (filter.name.contains("hide", true) && filter.name.contains("nsfw", true)) filter.state = true
-                    if (genre.isNotBlank() && genreKey(filter.name) == genre) filter.state = true
+                    if (genre.isNotBlank() && genreKey(filter.name) == genre) { filter.state = true; genreApplied = true }
                 }
                 is Filter.Select<*> -> {
                     filter.state = 0
@@ -237,6 +242,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
                     }
                     desired?.let { word -> filter.values.indexOfFirst { genreKey(it.toString()) == genreKey(word) || it.toString().contains(word, true) || word == "alphabet" && it.toString() == "A-Z" }.takeIf { it >= 0 }?.let {
                         filter.state = it
+                        if (filter.name.contains("genre", true) && word == genre) genreApplied = true
                         if (provider == "pill" && filter.name.equals("Type", true)) confirmedType = "manga"
                         if (provider == "hub" && filter.name.contains("genre", true) && word == type) confirmedType = type
                     } }
@@ -246,7 +252,7 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         }
         list.forEach(::adjust)
         if (provider == "katana" && type == "manga" && excludedFormats.containsAll(listOf("manhwa", "manhua"))) confirmedType = "manga"
-        return list to confirmedType
+        return CatalogFilters(list, confirmedType, genreApplied)
     }
     private fun search(provider: String, uri: Uri): JSONObject {
         val type = uri.getQueryParameter("type")?.takeIf { it in listOf("manga", "manhwa", "manhua") }
@@ -256,14 +262,26 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         val sort = uri.getQueryParameter("sort") ?: "popular"
         val genre = uri.getQueryParameter("genre").orEmpty().take(40)
         var confirmedType: String? = null
+        var genreApplied = false
         val result = runBlocking {
             withTimeout(60000) {
                 // Extensions can reuse mutable filters across catalog requests.
                 searchLocks.computeIfAbsent(provider) { Mutex() }.withLock {
-                    val (filters, filteredType) = filters(provider, type, genre, sort)
+                    var settings = filters(provider, type, genre, sort)
+                    // Some official extensions populate their filter list asynchronously on first use.
+                    // Wait only for that shared metadata, never for individual title details.
+                    val filterDeadline = System.currentTimeMillis() + 1000
+                    while ((type != null || genre.isNotBlank()) &&
+                        settings.list.any { it is Filter.Header && it.name == "Tap 'Reset' to load filters" } &&
+                        System.currentTimeMillis() < filterDeadline) {
+                        delay(50)
+                        settings = filters(provider, type, genre, sort)
+                    }
                     // MangaKatana ignores its category filters during text search.
-                    confirmedType = filteredType?.takeUnless { provider == "katana" && query.isNotBlank() }
-                    source(provider).getSearchManga(page, query, filters)
+                    val ignoresFilters = provider == "katana" && query.isNotBlank()
+                    confirmedType = settings.type?.takeUnless { ignoresFilters }
+                    genreApplied = settings.genreApplied && !ignoresFilters
+                    source(provider).getSearchManga(page, query, settings.list)
                 }
             }
         }
@@ -273,7 +291,13 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
             if (seeds.size > 500) { seeds.clear(); formatHints.clear() }
             seeds["$provider:$id"] = manga
             confirmedType?.let { formatHints["$provider:$id"] = it }
-            items.put(seriesJson(provider, manga, type ?: confirmedType ?: format(provider, manga).ifBlank { "manga" }))
+            if (!supported(manga)) continue
+            val knownType = format(provider, manga)
+            // Keep unclassified candidates for internal title matching; category shelves filter them.
+            if (type != null && knownType.isNotBlank() && knownType != type) continue
+            val item = seriesJson(provider, manga, knownType)
+            if (genreApplied && genre.isNotBlank()) item.getJSONArray("genres").put(genre)
+            items.put(item)
         }
         return JSONObject().put("items", items).put("total", (page - 1) * 15 + items.length()).put("hasNext", result.hasNextPage).put("estimated", true)
     }
@@ -339,8 +363,8 @@ class ExtensionHost @JvmOverloads constructor(private val context: Context, netw
         val data = snapshot(provider, id, title)
         if (!supported(data.manga) || data.chapters.isEmpty() || format(provider, data.manga).isBlank()) return JSONObject().put("readable", false)
         val ordered = data.chapters.sortedBy { chapterNumber(provider, it)?.toDoubleOrNull() ?: Double.MAX_VALUE }
-        // Catalogs load the full index plus an opening manifest/image. Deeper probes are explicit,
-        // and every chapter's manifest/images are checked when read. Keep this out of browse latency.
+        // Title opening loads the full index plus an opening manifest/image. Catalog listings
+        // never invoke this probe. Deeper probes are reserved for explicit audits.
         val probes = (if (deep) listOf(ordered.first(), ordered[ordered.size / 2], ordered.last()) else listOf(ordered.first())).distinctBy { it.url }
         val readable = probes.all { chapter ->
             runCatching {

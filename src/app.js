@@ -172,7 +172,7 @@ function cards(items, { resume = false } = {}) {
       <strong title="${esc(item.title)}">${esc(item.title)}</strong>
       <span class="card-meta">${resume && progress
         ? 'Page ' + (progress.index + 1) + ' of ' + progress.count
-        : esc([formats[item.type] ?? 'Saved title', item.year, item.availableChapters ? item.availableChapters + ' English chapters' : ''].filter(Boolean).join(' · '))}</span>
+        : esc([formats[item.type] ?? (isExtraSource(item.provider) ? 'Series' : 'Saved title'), item.year, item.availableChapters ? item.availableChapters + ' English chapters' : ''].filter(Boolean).join(' · '))}</span>
       ${resume && progress ? `<progress value="${progress.index + 1}" max="${progress.count}" aria-label="Reading progress"></progress>` : ''}
     </a>`;
   }).join('')}</div>`;
@@ -372,14 +372,14 @@ async function detail(ticket) {
       series = resolved.series;
       choices = resolved.choices;
       chapterIndex = resolved.chapters;
-      item = { ...item, title: series.title, description: series.description, cover: series.cover, creator: series.creator,
-        readingOptions: series.readingOptions, editionKeys: series.editionKeys, availableChapters: chapterIndex.length };
+      item = { ...item, type: series.type, title: series.title, description: series.description, cover: series.cover, creator: series.creator,
+        readingOptions: series.readingOptions, editionKeys: series.editionKeys, chapterCoverage: series.chapterCoverage, availableChapters: chapterIndex.length };
       page = Math.min(page, Math.max(1, Math.ceil(chapterIndex.length / 100)));
       feed = { total: chapterIndex.length, hasNext: page * 100 < chapterIndex.length };
       chapters = chapterIndex.slice((page - 1) * 100, page * 100);
       remember([...choices.map(choice => choice.series), item]);
     } catch {
-      if (ticket === renderNumber) location.hash = '#/browse/' + item.type;
+      if (ticket === renderNumber) location.hash = '#/browse/' + (item.type || 'manga');
       return;
     }
   }
