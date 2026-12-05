@@ -39,7 +39,21 @@ test('HTML masquerading as an image fails proof, but a repaired image works with
 test('directory-confirmed format survives missing detail type tags; conflicting tags are rejected', async () => {
  const reader = createWebSources({ interval: 0, fetcher: async () => new Response(html([1,2], 'Action')) });
  assert.equal((await reader.available({ ...item, type: 'manhwa', typeEvidence: 'directory' })).series.type, 'manhwa');
+ const explicit = createWebSources({ interval: 0, fetcher: async () => new Response(html([1,2], 'Manga')) });
+ assert.equal((await explicit.available({ ...item, type: 'manhwa', typeEvidence: 'directory' })).series.type, 'manga');
  assert.throws(() => parseSourceSeries('katana', item.id, html([1], 'Manhwa</a><a>Manhua')), /Conflicting/);
+});
+test('an exact-title redirect reuses the returned chapter index for qualification', async () => {
+ const requests = [];
+ const reader = createWebSources({ interval: 0, fetcher: async url => {
+  requests.push(url);
+  if (url.includes('/page/')) return new Response('<meta property="og:url" content="https://mangakatana.com/manga/example.42">' + html([1,2]));
+  return new Response(url === image ? png : manifest);
+ } });
+ const search = await reader.search('katana', { query: 'Example' });
+ assert.equal((await reader.qualify(search.items[0])).series.readability.openingPage, true);
+ assert.equal(requests.length, 3);
+ assert.ok(requests.every(url => !url.endsWith('/manga/example.42')));
 });
 test('multiword genre slugs keep their hyphens and category constraints are sent to the primary', async () => {
  let requested;
@@ -88,4 +102,6 @@ test('backup directory/genre requests narrow candidates before material checks a
  assert.equal(urls.at(-1).searchParams.get('genre'), 'Martial Arts');
  const next = await reader.search('mread', { type: 'manhwa', page: 2 });
  assert.equal(urls.at(-1).pathname, '/genres/manhwa/page/2/'); assert.equal(next.hasNext, true);
+ const link = '<link rel="next" href="https://www.mangaread.org/genres/manhwa/page/3/">';
+ assert.equal(parseSourceSearch('mread', link + '<h3><a href="/manga/example/">Example</a></h3>', { page: 2 }).hasNext, true);
 });

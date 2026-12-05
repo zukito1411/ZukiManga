@@ -136,12 +136,19 @@ public class DirectReaderUiTest {
         // Discover, Browse and Search all retain genre controls; Discover changes stay on Discover.
         emptyPrimary.set(false);
         js("location.hash='#/'"); until("!!document.querySelector('select[data-filter=genre]')");
-        until("['manga','manhwa','manhua'].every(type=>document.querySelectorAll('[data-shelf='+type+'] .catalog-card').length===1)");
+        for (String type : new String[]{"manga", "manhwa", "manhua"}) {
+            js("document.querySelector('[data-shelf=" + type + "]').scrollIntoView()");
+            until("document.querySelectorAll('[data-shelf=" + type + "] .catalog-card').length===1");
+        }
         assertEquals("true", js("['manga','manhwa','manhua'].every(type=>[...document.querySelectorAll('[data-shelf='+type+'] .card-meta')].every(el=>el.innerText.toLowerCase().startsWith(type)))"));
         js("document.querySelector('select[data-filter=genre]').value='action';document.querySelector('select[data-filter=genre]').dispatchEvent(new Event('change',{bubbles:true}))");
         until("location.hash.startsWith('#/?') && location.hash.includes('genre=action') && !!document.querySelector('.hero') && document.querySelector('select[data-filter=genre]').value==='action'");
-        js("location.hash='#/browse/manhwa'"); until("document.querySelector('.page-head h1')?.innerText==='Manhwa' && !!document.querySelector('select[data-filter=genre]')");
-        js("location.hash='#/browse/manhua'"); until("document.querySelector('.page-head h1')?.innerText==='Manhua' && !!document.querySelector('select[data-filter=genre]')");
+        js("document.querySelector('.category-tab[href^=\"#/browse/manhwa\"]').click()");
+        until("document.querySelector('.page-head h1')?.innerText==='Manhwa' && document.querySelector('select[data-filter=genre]').value==='action'");
+        js("document.querySelector('.category-tab[href^=\"#/browse/comics\"]').click()");
+        until("document.querySelector('.page-head h1')?.innerText==='Comics' && !document.querySelector('select[data-filter=genre]')");
+        js("document.querySelector('.category-tab[href^=\"#/browse/manhua\"]').click()");
+        until("document.querySelector('.page-head h1')?.innerText==='Manhua' && document.querySelector('select[data-filter=genre]').value==='action'");
         until("document.querySelectorAll('#results .catalog-card').length===1 && document.querySelector('#results .card-meta').innerText.startsWith('Manhua')");
         Bitmap screenshot = instrumentation.getUiAutomation().takeScreenshot();
         try (var output = new FileOutputStream(new File(context.getFilesDir(), "direct-reader-ui.png"))) { screenshot.compress(Bitmap.CompressFormat.PNG,100,output); }

@@ -2,105 +2,158 @@ import { automaticSources, sameEdition } from '../reader/source-contract.mjs';
 import { matchesGenre } from './genres.js';
 
 const FRESH = 15 * 60 * 1000, KEEP = 24 * 60 * 60 * 1000;
-// One provider per page. Index/page checks are bounded, shared and persisted by the reader.
-export function createReadableCatalog({ reader, providersFor = automaticSources, storage, now = Date.now, budget = 24000, concurrency = 2, maxPages = 2, providerBudget = 6000 } = {}) {
+const keyFor = o => JSON.stringify([o.type || '', o.genre || '', o.query?.trim() || '', o.sort || 'popular', o.page || 1, o.size || 15, o.providers || []]);
+const verified = item => item?.chapterAvailability === 'verified' && item.chapterCoverage?.complete && item.readability?.openingPage === true;
+const accepts = (item, o) => item?.key && item.title && item.language === 'en' && ['manga', 'manhwa', 'manhua'].includes(item.type) &&
+  (!o.type || item.type === o.type) && matchesGenre(item, o.genre);
+const titleOrder = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
+const updateTime = item => item.updatedAt || (item.year && Date.UTC(Number(item.year), 0, 1)) || 0;
+const recentOrder = (a, b) => updateTime(b) - updateTime(a);
+const orderFor = (options, provider) => options.sort === 'title' ? titleOrder
+  : options.sort === 'recent' && (provider === 'pill' || provider === 'katana' && options.query) ? recentOrder : null;
+
+// Each page uses one provider. Keep the cursor separate from the number of matches in that page.
+export function createReadableCatalog({ reader, providersFor = automaticSources, storage, now = Date.now, budget = 18000, concurrency = 3,
+  maxPages = 2, providerBudget = 6000, candidateBudget = 5000 } = {}) {
   try { storage ??= globalThis.localStorage; } catch { /* Optional persistence. */ }
   const sessions = new Map(), storageKey = 'zukimanga-readable-catalog-v5';
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(storageKey) || '{}'); if (!saved || Array.isArray(saved) || typeof saved !== 'object') saved = {}; } catch { /* Optional cache. */ }
-  const signature = o => JSON.stringify([o.type || '', o.genre || '', o.query?.trim() || '', o.sort || 'popular', o.page || 1, o.size || 15, o.providers || []]);
-  const verified = item => item?.chapterAvailability === 'verified' && item.chapterCoverage?.complete && item.readability?.openingPage === true;
-  const accepts = (item, o) => item?.key && item.title && item.language === 'en' && ['manga', 'manhwa', 'manhua'].includes(item.type) &&
-    (!o.type || item.type === o.type) && matchesGenre(item, o.genre);
+  const providersForOptions = options => options.providers ?? providersFor(options.type);
+  const entryFor = key => saved[key]?.keepUntil > now() ? saved[key] : null;
+
   function cached(options) {
-    const entry = saved[signature(options)];
-    if (!entry || entry.keepUntil <= now() || !Array.isArray(entry.result?.items)) return null;
-    const allowed = options.providers ?? providersFor(options.type);
+    const entry = entryFor(keyFor(options));
+    if (!Array.isArray(entry?.result?.items)) return null;
+    const allowed = providersForOptions(options);
     const items = entry.result.items.filter(item => allowed.includes(item.provider) && accepts(item, options) && verified(item));
+    if (!items.length) return null;
+    const compare = orderFor(options, entry.result.selectedProvider);
+    if (compare) items.sort(compare);
     for (const item of items) reader.remember?.(item);
-    return items.length ? { ...entry.result, items, cached: true } : null;
+    return { ...entry.result, items, cached: true };
   }
-  async function search(options = {}, { onUpdate } = {}) {
-    const key = signature(options), previous = sessions.get(key);
-    if (previous) { const result = await previous; onUpdate?.(result); return result; }
-    const old = cached(options), size = options.size || 15, page = options.page || 1;
-    if (old) { onUpdate?.(old); if (saved[key].until > now()) return old; }
-    const prior = page > 1 ? saved[signature({ ...options, page: page - 1 })]?.result : null;
-    const providers = options.providers ?? providersFor(options.type);
-    const seen = [...(prior?.seenEditions ?? [])], seenKeys = new Set(prior?.seenKeys ?? []);
-    // Continue the chosen source; never insert a second source's duplicates into the same page.
+
+  async function bounded(work, deadline) {
+    let timer;
+    try {
+      return await Promise.race([Promise.resolve().then(work), new Promise((_, reject) => {
+        timer = setTimeout(() => reject(Error('Catalog deadline')), Math.max(1, deadline - now()));
+      })]);
+    } finally { clearTimeout(timer); }
+  }
+
+  async function loadPage(options, { active, publish }, old) {
+    const key = keyFor(options), size = options.size || 15, page = options.page || 1;
+    const prior = page > 1 ? entryFor(keyFor({ ...options, page: page - 1 }))?.result : null;
+    const providers = providersForOptions(options);
     const order = prior?.selectedProvider && providers.includes(prior.selectedProvider)
       ? providers.slice(providers.indexOf(prior.selectedProvider)) : providers;
-    const task = (async () => {
-      const end = now() + budget, failedSources = [];
-      let selectedProvider, continuation, visible = [], hasNext = false, sources = [], refreshed = false;
-      const snapshot = () => ({ items: visible, total: visible.length, hasNext, estimated: true, sources, failedSources,
-        selectedProvider, continuation, seenKeys: [...seenKeys, ...visible.map(item => item.key)].slice(-1500),
-        seenEditions: [...seen, ...visible.map(({ title, aliases, type, year }) => ({ title, aliases, type, year }))].slice(-500) });
-      // Even injected/test readers must respect the deadline; late results never change a finished shelf.
-      async function bounded(work, deadline) {
-        let timer;
-        try { return await Promise.race([Promise.resolve().then(work), new Promise((_, reject) => { timer = setTimeout(() => reject(Error('Catalog deadline')), Math.max(1, deadline - now())); })]); }
-        finally { clearTimeout(timer); }
-      }
-      for (const provider of order) {
-        if (now() >= end) break;
-        let deadline = Math.min(end, now() + providerBudget);
-        const cursor = prior?.selectedProvider === provider ? { ...prior.continuation } : { page: page === 1 ? 1 : page, offset: 0, exhausted: false };
-        if (cursor.exhausted) continue;
-        let hadResponse = false, stopped = false;
-        const ranked = new Map();
-        for (let fetched = 0; fetched < maxPages && !cursor.exhausted && !stopped && now() < deadline; fetched++) {
-          let response;
-          try { response = await bounded(() => reader.search(provider, { ...options, page: cursor.page, deadline }), deadline); }
-          catch { failedSources.push(provider); break; }
-          hadResponse = true; sources.push(provider);
-          const rows = response.items ?? [];
-          const start = cursor.offset || 0;
-          for (let at = start; at < rows.length && visible.length < size && now() < deadline;) {
-            // Small batches preserve source order and avoid scanning an entire catalog in parallel.
-            const count = Math.min(Math.max(1, concurrency), size - visible.length, rows.length - at);
-            const batch = rows.slice(at, at + count);
-            await Promise.all(batch.map(async (candidate, offset) => {
-              if (seenKeys.has(candidate.key) || seen.some(value => sameEdition(value, candidate)) ||
-                  candidate.type && options.type && candidate.type !== options.type ||
-                  candidate.genres?.length && !matchesGenre(candidate, options.genre)) return;
-              let choice;
-              try { choice = await bounded(() => reader.qualify(candidate, { deadline, type: options.type, genre: options.genre }), deadline); } catch { return; }
-              const value = choice?.series ?? choice;
-              if (!accepts(value, options) || !verified(value) || seen.some(item => sameEdition(item, value))) return;
-              const item = { ...value, readingOptions: [], alternativeSources: [], editionKeys: [value.key] };
-              ranked.set(fetched * 10000 + at + offset, reader.remember?.(item) ?? item);
-              visible = [];
-              for (const [, row] of [...ranked].sort((a,b) => a[0]-b[0])) if (!visible.some(value => sameEdition(value, row))) visible.push(row);
-              visible = visible.slice(0, size); selectedProvider = provider; deadline = end;
-              onUpdate?.(snapshot());
-            }));
-            for (const candidate of batch) seenKeys.add(candidate.key);
-            at += count; cursor.offset = at;
-            hasNext = at < rows.length || Boolean(response.hasNext); selectedProvider = provider;
-            continuation = { ...cursor, ...(at >= rows.length ? { page: cursor.page + 1, offset: 0, exhausted: !response.hasNext } : {}) };
-            if (visible.length) { deadline = end; onUpdate?.(snapshot()); }
+    const seen = prior?.seenEditions ?? [], seenKeys = prior?.seenKeys ?? [];
+    const attempted = new Set(seenKeys), sources = new Set(), failedSources = new Set();
+    const end = now() + budget;
+    let emptyPage;
+
+    function snapshot(items = [], selectedProvider, continuation, loading = false) {
+      return { items, total: items.length, hasNext: Boolean(continuation && !continuation.exhausted), estimated: true, loading,
+        sources: [...sources], failedSources: [...failedSources], selectedProvider, continuation,
+        seenKeys: [...seenKeys, ...items.map(item => item.key)].slice(-1500),
+        seenEditions: [...seen, ...items.map(({ title, aliases, type, year }) => ({ title, aliases, type, year }))].slice(-500) };
+    }
+
+    for (const provider of order) {
+      if (!active() || now() >= end) break;
+      let deadline = Math.min(end, now() + providerBudget);
+      const cursor = { ...(prior?.selectedProvider === provider && prior.continuation
+        ? prior.continuation : { page: prior ? 1 : page, offset: 0, exhausted: false }) };
+      const ranked = [];
+      let visible = [], rank = 0, readPage = false;
+      const compare = orderFor(options, provider);
+
+      for (let fetched = 0; fetched < maxPages && !cursor.exhausted && visible.length < size && active() && now() < deadline; fetched++) {
+        let response;
+        try { response = await bounded(() => reader.search(provider, { ...options, page: cursor.page, deadline }), deadline); }
+        catch { failedSources.add(provider); break; }
+        if (!active()) break;
+        sources.add(provider);
+        readPage = true;
+        const rows = response.items ?? [], pending = new Map();
+        let at = cursor.offset;
+        while (active()) {
+          while (at < rows.length && pending.size < concurrency && visible.length + pending.size < size && now() < deadline) {
+            const candidate = rows[at++];
+            if (attempted.has(candidate.key) || candidate.type && options.type && candidate.type !== options.type ||
+                candidate.language && candidate.language !== 'en' || candidate.genreEvidence === 'directory' && !matchesGenre(candidate, options.genre)) continue;
+            attempted.add(candidate.key);
+            const position = rank++, limit = Math.min(deadline, now() + candidateBudget);
+            pending.set(position, bounded(() => reader.qualify(candidate, { deadline: limit, type: options.type, genre: options.genre }), limit)
+              .then(choice => ({ position, value: choice?.series ?? choice }), () => ({ position })));
           }
-          if (cursor.offset >= rows.length || !rows.length) { cursor.page++; cursor.offset = 0; cursor.exhausted = !response.hasNext; }
-          else stopped = true;
-          continuation = { ...cursor }; hasNext = !cursor.exhausted;
-          if (visible.length >= size) break;
+          if (!pending.size) break;
+          const { position, value } = await Promise.race(pending.values());
+          pending.delete(position);
+          if (!active() || !accepts(value, options) || !verified(value) || seen.some(item => sameEdition(item, value))) continue;
+          const item = { ...value, readingOptions: [], alternativeSources: [], editionKeys: [value.key] };
+          ranked.push({ position, item: reader.remember?.(item) ?? item });
+          ranked.sort((a, b) => a.position - b.position);
+          const unique = [];
+          for (const row of ranked) if (!unique.some(item => sameEdition(item, row.item))) unique.push(row.item);
+          visible = compare ? unique.sort(compare) : unique;
+          deadline = end;
+          if (!old || visible.length >= old.items.length) publish(snapshot(visible, provider, undefined, true));
         }
-        // Any usable primary result suppresses backup catalog requests, even for a short page.
-        if (visible.length) { selectedProvider = provider; refreshed = true; break; }
-        if (hadResponse) refreshed = true;
+        cursor.offset = at;
+        if (at >= rows.length) {
+          cursor.page++;
+          cursor.offset = 0;
+          cursor.exhausted = !response.hasNext;
+        }
       }
-      if (!visible.length && old) { visible = old.items; hasNext = old.hasNext; selectedProvider = old.selectedProvider; continuation = old.continuation; refreshed = false; }
-      const result = snapshot();
-      // An outage must not renew stale proof lifetimes or poison the cache with an empty shelf.
-      if (visible.length) saved[key] = { result, until: refreshed ? Math.min(now() + FRESH, ...visible.map(item => (item.readability?.checkedAt ?? now()) + FRESH)) : saved[key]?.until ?? now(), keepUntil: refreshed ? now() + KEEP : saved[key]?.keepUntil ?? now() };
-      saved = Object.fromEntries(Object.entries(saved).filter(([, entry]) => entry.keepUntil > now()).slice(-16));
-      try { const encoded = JSON.stringify(saved); if (encoded.length < 2000000) storage?.setItem(storageKey, encoded); } catch { /* Reading works without persistence. */ }
-      onUpdate?.(result); return result;
-    })();
-    sessions.set(key, task);
-    try { return await task; } finally { if (sessions.get(key) === task) sessions.delete(key); }
+
+      if (visible.length) return snapshot(visible, provider, cursor);
+      if (readPage && !cursor.exhausted && !emptyPage) emptyPage = { provider, cursor };
+    }
+
+    if (old) return old;
+    return snapshot([], emptyPage?.provider, emptyPage?.cursor);
+  }
+
+  async function search(options = {}, { onUpdate, signal } = {}) {
+    const key = keyFor(options);
+    if (signal?.aborted) return { items: [], hasNext: false };
+    let session = sessions.get(key);
+    if (!session) {
+      const old = cached(options);
+      if (old && entryFor(key).until > now()) { onUpdate?.(old); return old; }
+      const clients = new Set();
+      const active = () => [...clients].some(client => !client.signal?.aborted);
+      session = { clients, latest: old };
+      const publish = result => {
+        session.latest = result;
+        for (const client of clients) if (!client.signal?.aborted) client.onUpdate?.(result);
+      };
+      session.task = Promise.resolve().then(async () => {
+        const result = await loadPage(options, { active, publish }, old);
+        // Abandoned views and stale fallback data must not renew the shelf cache.
+        if (active() && result !== old && (result.items.length || result.hasNext)) {
+          const time = now();
+          const until = result.items.reduce((limit, item) => Math.min(limit, (item.readability?.checkedAt ?? time) + FRESH), time + FRESH);
+          delete saved[key];
+          saved[key] = { result, until, keepUntil: time + (result.items.length ? KEEP : FRESH) };
+          saved = Object.fromEntries(Object.entries(saved).filter(([, entry]) => entry.keepUntil > time).slice(-16));
+          try { const encoded = JSON.stringify(saved); if (encoded.length < 2000000) storage?.setItem(storageKey, encoded); } catch { /* Optional persistence. */ }
+        }
+        publish(result);
+        return result;
+      }).finally(() => { sessions.delete(key); });
+      sessions.set(key, session);
+    }
+    const client = { onUpdate, signal };
+    session.clients.add(client);
+    try {
+      if (session.latest) onUpdate?.(session.latest);
+      return await session.task;
+    } finally { session.clients.delete(client); }
   }
   return { search, cached };
 }

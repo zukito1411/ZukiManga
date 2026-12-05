@@ -4,7 +4,7 @@ globalThis.ZukiMangaAndroid = true;
 globalThis.Image = class {
  set src(url) { if (!url) return; fetch(url).then(async response => { const bytes = new Uint8Array(await response.arrayBuffer()); if (!response.ok || bytes[0]!==137) throw Error('image'); this.naturalWidth=192;this.naturalHeight=192;this.onload?.(); }).catch(()=>this.onerror?.()); }
 };
-const { catalog } = await import('../src/catalog.js');
+const { cachedReadingCatalog, catalog } = await import('../src/catalog.js');
 test('Android categories check direct indexes and opening images, and never use extensions or Kitsu', async t => {
  const requests = [];
  t.mock.method(globalThis, 'fetch', async value => {
@@ -25,5 +25,6 @@ test('Android categories check direct indexes and opening images, and never use 
   assert.equal(result.items[0].chapterCoverage.complete, true); assert.equal(result.items[0].readability.openingPage, true);
  }
  assert.equal((await catalog({ provider: 'kitsu', type: 'manhwa', size: 1 })).items[0].provider, 'katana');
+ assert.equal(cachedReadingCatalog({ provider: 'archive', type: 'manhwa', size: 1 }), null);
  assert.ok(requests.every(url => url.pathname === '/native'));
 });

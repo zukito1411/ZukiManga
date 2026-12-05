@@ -24,6 +24,8 @@ function meta(html, name) {
   return [...html.matchAll(/<meta\b([^>]*?)>/gi)].map(([, tag]) => attrs(tag))
     .find(row => row.property === name || row.name === name)?.content ?? '';
 }
+const linked = (html, rel) => [...html.matchAll(/<link\b([^>]*)>/gi)]
+  .map(([, tag]) => attrs(tag)).find(row => row.rel === rel)?.href;
 function htmlOk(html) {
   if (/just a moment|attention required.{0,30}cloudflare|verify (?:you are|you're) human|cf-chl-|captcha-container/i.test(html))
     throw new Error('The source is asking for browser verification. Try another reading source.');
@@ -85,15 +87,22 @@ function all(node, test) {
   if (node) visit(node);
   return result;
 }
-const find = (node, test) => all(node, test)[0];
+function find(node, test) {
+  if (!node || test(node)) return node;
+  for (const child of node.children) {
+    if (typeof child === 'string') continue;
+    const match = find(child, test);
+    if (match) return match;
+  }
+}
 const hasClass = (node, name) => (node.attrs.class ?? '').split(/\s+/).includes(name);
 const nodeMarkup = node => node ? '<' + (node.tag || 'div') + '>' + node.children.map(child => typeof child === 'string' ? child : nodeMarkup(child)).join('') + '</' + (node.tag || 'div') + '>' : '';
 const nodeText = node => plainText(nodeMarkup(node));
 const katanaGenres = document => all(find(document, node => hasClass(node, 'genres')), node => node.tag === 'a').map(nodeText);
 const supportedKatana = genres => !genres.some(genre => /^(adult|erotica|hentai)$/i.test(genre));
+const katanaUpdate = node => Date.parse(nodeText(find(node, child => hasClass(child, 'update_time')))) || 0;
 
-function parseKatanaSeries(id, html) {
-  const document = tree(html);
+function parseKatanaSeries(id, document) {
   const title = nodeText(find(document, node => node.tag === 'h1' && hasClass(node, 'heading')));
   if (!title) throw new Error('The source title page could not be read.');
   const info = all(document, node => hasClass(node, 'info')).find(node => find(node, child => child.tag === 'h1' && hasClass(child, 'heading'))) ?? document;
@@ -103,9 +112,9 @@ function parseKatanaSeries(id, html) {
   const cover = find(find(document, node => hasClass(node, 'cover')), node => node.tag === 'img');
   const chapterList = find(document, node => hasClass(node, 'chapters'));
   const ending = all(chapterList, node => node.tag === 'a').find(node => /\[END\]/i.test(nodeText(node)));
-  return { id, key: 'katana:' + id, provider: 'katana', type: kind(genres.join(' ')), typeEvidence: genres.some(value => /^(manhwa|manhua)$/i.test(value)) ? 'taxonomy' : 'inferred', title,
+  return { id, key: 'katana:' + id, provider: 'katana', type: kind(genres.join(' ')), typeEvidence: genres.some(value => /^(manga|manhwa|manhua)$/i.test(value)) ? 'taxonomy' : 'inferred', title,
     aliases: nodeText(find(document, node => hasClass(node, 'alt_name'))).split(/\s*[;,]\s*/).filter(Boolean),
-    year: '', genres: normalizeGenres(genres), cover: sourceImage(cover?.attrs.src, 'katana'),
+    year: '', updatedAt: katanaUpdate(chapterList), genres: normalizeGenres(genres), cover: sourceImage(cover?.attrs.src, 'katana'),
     description: descriptionText(nodeMarkup(find(document, node => hasClass(node, 'summary')))),
     creator: all(document, node => hasClass(node, 'author')).map(nodeText).join(', '),
     status: nodeText(find(document, node => hasClass(node, 'status') && hasClass(node, 'value'))),
@@ -113,15 +122,16 @@ function parseKatanaSeries(id, html) {
     url: webSources.katana.url + sourcePath('katana', id), language: 'en' };
 }
 
-function parseKatanaSearch(html, { page, type, filtered = false }) {
+function parseKatanaSearch(html, { type, filtered = false }) {
   const document = tree(html);
   const heading = find(document, node => node.tag === 'h1' && hasClass(node, 'heading'));
-  let items;
+  let items, redirectId;
   if (heading) {
-    const canonical = meta(html, 'og:url') || [...html.matchAll(/<link\b([^>]*)>/gi)].map(([, tag]) => attrs(tag)).find(row => row.rel === 'canonical')?.href;
+    const canonical = meta(html, 'og:url') || linked(html, 'canonical');
     const id = idFromUrl('katana', canonical);
     if (!id) throw new Error('The source search returned an unrecognized title.');
-    const item = parseKatanaSeries(id, html);
+    redirectId = id;
+    const item = parseKatanaSeries(id, document);
     items = !type || type === item.type ? [item] : [];
   } else {
     const list = find(document, node => node.attrs.id === 'book_list');
@@ -135,28 +145,39 @@ function parseKatanaSearch(html, { page, type, filtered = false }) {
       const format = genres.some(value => /^(?:manga|manhwa|manhua)$/i.test(value)) ? kind(genres.join(' ')) : filtered && type ? type : '';
       if (!id || !nodeText(title) || !supportedKatana(genres) || (type && format && type !== format)) return [];
       return [{ id, key: 'katana:' + id, provider: 'katana', type: format, typeEvidence: format ? 'directory' : '', title: nodeText(title),
-        cover: sourceImage(find(card, node => node.tag === 'img')?.attrs.src, 'katana'), aliases: [], year: '', genres: normalizeGenres(genres), description: '',
+        cover: sourceImage(find(card, node => node.tag === 'img')?.attrs.src, 'katana'), aliases: [], year: '', updatedAt: katanaUpdate(card),
+        genres: normalizeGenres(genres), genreEvidence: genres.length ? 'directory' : '', description: '',
         url: webSources.katana.url + sourcePath('katana', id), language: 'en' }];
     });
   }
   return { items: [...new Map(items.map(item => [item.id, item])).values()],
-    total: items.length, hasNext: Boolean(find(document, node => node.tag === 'a' && hasClass(node, 'next') && hasClass(node, 'page-numbers'))), estimated: true };
+    total: items.length, hasNext: !redirectId && Boolean(linked(html, 'next') || find(document, node => node.tag === 'a' && hasClass(node, 'next') && hasClass(node, 'page-numbers'))), estimated: true,
+    ...(redirectId ? { redirectId } : {}) };
 }
 
 function parseMadaraSearch(provider, html, { page }) {
   const document = tree(html), found = new Map();
+  const links = all(document, node => node.tag === 'a' && node.attrs.href);
+  const covers = new Map();
+  for (const link of links) {
+    const id = idFromUrl(provider, link.attrs.href);
+    if (!id || covers.has(id)) continue;
+    const picture = find(link, node => node.tag === 'img');
+    if (picture) covers.set(id, picture.attrs);
+  }
   const headings = all(document, node => ['h3', 'h5'].includes(node.tag) || hasClass(node, 'post-title'));
   for (const heading of headings) {
     const anchor = find(heading, node => node.tag === 'a' && idFromUrl(provider, node.attrs.href));
     const id = anchor && idFromUrl(provider, anchor.attrs.href), title = nodeText(anchor);
     if (!id || !title) continue;
-    const picture = anchors(html).filter(row => idFromUrl(provider, row.href) === id).flatMap(row => images(row.body))[0];
+    const picture = covers.get(id);
     found.set(id, { id, key: provider + ':' + id, provider, title, aliases: [], type: '', genres: [], language: 'en',
       cover: sourceImage(picture?.['data-src'] || picture?.['data-lazy-src'] || picture?.src, provider),
       url: webSources[provider].url + sourcePath(provider, id) });
   }
   return { items: [...found.values()], total: found.size, estimated: true,
-    hasNext: /(?:class|id)=["'][^"']*(?:c-ajax-pagination|load-more|loadmore)/i.test(html) || anchors(html).some(row => /^(next|older posts|next page)$/i.test(row.text) || /\/page\/(\d+)/.test(row.href || '') && Number(row.href.match(/\/page\/(\d+)/)[1]) > page) };
+    hasNext: Boolean(linked(html, 'next')) || /(?:class|id)=["'][^"']*(?:c-ajax-pagination|load-more|loadmore)/i.test(html) || links.some(link =>
+      /\bnext\b/i.test(link.attrs.rel || '') || /^(next|older posts|next page)$/i.test(nodeText(link)) || Number(link.attrs.href.match(/\/page\/(\d+)/)?.[1]) > page) };
 }
 function parseMadaraSeries(provider, id, html) {
   const document = tree(html), originalTitle = nodeText(find(document, node => node.tag === 'h1'));
@@ -201,7 +222,8 @@ export function parseSourceSearch(provider, html, { page = 1, type, filtered = f
   if (provider === 'katana') return parseKatanaSearch(html, { page, type, filtered });
   if (madara(provider)) return parseMadaraSearch(provider, html, { page });
   const found = new Map();
-  for (const anchor of anchors(html)) {
+  const links = anchors(html);
+  for (const anchor of links) {
     const id = idFromUrl(provider, anchor.href);
     if (!id) continue;
     const picture = images(anchor.body)[0];
@@ -216,13 +238,13 @@ export function parseSourceSearch(provider, html, { page = 1, type, filtered = f
   }
   const items = [...found.values()];
   const hasNext = provider === 'weeb' ? /<button\b[^>]*(?:hx-get|hx-post)/i.test(html)
-    : anchors(html).some(row => /\bnext\b/i.test(row.text) || (row.href && Number(new URL(row.href, webSources[provider].url).searchParams.get('page')) > page));
+    : Boolean(linked(html, 'next')) || links.some(row => /\bnext\b/i.test(row.text) || Number(absolute(row.href, webSources[provider].url)?.searchParams.get('page')) > page);
   return { items, total: (page - 1) * 15 + items.length, hasNext, estimated: true };
 }
 
 export function parseSourceSeries(provider, id, html) {
   htmlOk(html);
-  if (provider === 'katana') return parseKatanaSeries(id, html);
+  if (provider === 'katana') return parseKatanaSeries(id, tree(html));
   if (madara(provider)) return parseMadaraSeries(provider, id, html);
   const title = plainText(html.match(/<h1\b[^>]*>([^]*?)<\/h1>/i)?.[1] ?? '');
   if (!title) throw new Error('The source title page could not be read.');
@@ -242,14 +264,13 @@ export function parseSourceSeries(provider, id, html) {
     url: webSources[provider].url + sourcePath(provider, id), language: 'en' };
 }
 
-export function parseSourceChapters(provider, series, html) {
+export function parseSourceChapters(provider, series, html, document) {
   htmlOk(html);
   if (provider === 'weeb' && /Show All Chapters/i.test(plainText(html)))
     throw new Error('The source returned a preview instead of its full chapter list.');
   let chapterAnchors;
   if (provider === 'katana') {
-    const document = tree(html);
-    const chapterList = find(document, node => hasClass(node, 'chapters'));
+    const chapterList = find(document ?? tree(html), node => hasClass(node, 'chapters'));
     if (!chapterList) throw new Error('The full source chapter list could not be read.');
     chapterAnchors = all(chapterList, node => node.tag === 'a').map(node => ({ href: node.attrs.href, text: nodeText(node) }));
   }
@@ -329,15 +350,16 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
     const pending = new Promise((resolve, reject) => { waiting.push({ host, deadline: end, work, resolve, reject }); drain(); });
     const promise = Promise.race([pending, new Promise((_, reject) => {
       timer = setTimeout(() => { controller.abort(); reject(Error('Reading request timed out.')); }, Math.max(1, end - now()));
-    })]).catch(error => { calls.delete(url); throw error; }).finally(() => clearTimeout(timer));
+    })]).catch(error => { if (calls.get(url)?.promise === promise) calls.delete(url); throw error; }).finally(() => clearTimeout(timer));
     put(calls, url, { promise, until: now() + ttl }); return promise;
   }
   function remember(value) {
     const prior = profiles.get(value.key) ?? {};
+    const keepType = !value.type || prior.typeEvidence === 'taxonomy' && value.typeEvidence !== 'taxonomy';
     const reference = ({ readingOptions, alternativeSources, editionKeys, ...row }) => row;
-    const result = { ...prior, ...value, type: value.type || prior.type,
+    const result = { ...prior, ...value, type: keepType ? prior.type : value.type, typeEvidence: keepType ? prior.typeEvidence : value.typeEvidence,
       aliases: [...new Set([prior.title, ...(prior.aliases ?? []), value.title, ...(value.aliases ?? [])].filter(Boolean))] };
-    for (const field of ['description', 'cover', 'creator', 'year']) if (!result[field] && prior[field]) result[field] = prior[field];
+    for (const field of ['description', 'cover', 'creator', 'year', 'updatedAt']) if (!result[field] && prior[field]) result[field] = prior[field];
     for (const field of ['readingOptions', 'alternativeSources']) result[field] = [...new Map([...(prior[field] ?? []), ...(value[field] ?? [])].map(row => [row.key, reference(row)])).values()];
     return put(profiles, value.key, result, 150);
   }
@@ -351,7 +373,8 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
       else {
         url.search = new URLSearchParams({ filter: '1', order: sort === 'title' ? 'az' : sort === 'recent' ? 'latest' : 'numc',
           exclude: 'adult_erotica_hentai' + (type === 'manga' ? '_manhwa_manhua' : ''), include_mode: 'and', chapters: '1' });
-        const included = [type !== 'manga' && type, genre].filter(Boolean);
+        // Thriller is not a directory filter on this provider; still check its title tags locally.
+        const included = [type !== 'manga' && type, genre !== 'thriller' && genre].filter(Boolean);
         if (included.length) url.searchParams.set('include', included.join('_'));
       }
     } else if (provider === 'pill') {
@@ -367,9 +390,13 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
       if (type) url.searchParams.set('included_type', type[0].toUpperCase() + type.slice(1));
     }
     try {
-      const result = parseSourceSearch(provider, await get(url.href, { deadline }), { page, type, filtered: provider === 'katana' && !query });
-      result.items = result.items.map(item => remember({ ...item, genres: [...new Set([...(item.genres ?? []), ...(!query && provider === 'katana' && genre ? [genre] : [])])],
-        cover: item.cover && resourceUrl(item.cover) }));
+      const html = await get(url.href, { deadline });
+      const result = parseSourceSearch(provider, html, { page, type, filtered: provider === 'katana' && !query });
+      if (result.redirectId) {
+        const detailUrl = seriesUrl(provider, result.redirectId);
+        if (!(calls.get(detailUrl)?.until > now())) put(calls, detailUrl, { promise: Promise.resolve(html), until: now() + 180000 });
+      }
+      result.items = result.items.map(item => remember({ ...item, cover: item.cover && resourceUrl(item.cover) }));
       return result;
     } catch (error) { calls.delete(url.href); throw error; }
   }
@@ -385,17 +412,27 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
       for (let attempt = 0; attempt < 2 && now() < deadline; attempt++) {
         try {
           const html = await get(url, { refresh: refresh || attempt > 0, deadline });
-          const detail = parseSourceSeries(provider, id, html);
+          const document = provider === 'katana' ? tree(html) : null;
+          const detail = document ? parseKatanaSeries(id, document) : parseSourceSeries(provider, id, html);
           // A source-filtered directory is valid format evidence when the detail omits the format tag.
-          if (detail.typeEvidence === 'inferred' && original.type && original.typeEvidence === 'directory') detail.type = original.type;
+          const directory = [original, profiles.get(key)].find(value => value?.type && value.typeEvidence === 'directory');
+          if (detail.typeEvidence === 'inferred' && directory) {
+            detail.type = directory.type;
+            detail.typeEvidence = 'directory';
+          }
           let indexHtml = provider === 'weeb' ? await get(indexUrl, { refresh, deadline }) : html;
           // MangaRead's inline list is only a preview: its documented full index endpoint is required.
           if (provider === 'mread' || provider === 'plus' && !/wp-manga-chapter/i.test(html))
             indexHtml = await get(indexUrl, { refresh, deadline, method: 'POST' });
-          const chapters = parseSourceChapters(provider, detail, indexHtml);
+          const chapters = parseSourceChapters(provider, detail, indexHtml, document);
           const series = remember({ ...detail, cover: detail.cover && resourceUrl(detail.cover), chapterAvailability: 'indexed',
             chapterCoverage: chapterCoverage(chapters, detail.lastChapter), availableChapters: chapters.length });
-          if (chapters.length) { const value = { series, chapters }; await save('index:' + key, value); if (refresh) await forget('proof:' + key); return value; }
+          if (chapters.length) {
+            const value = { series, chapters };
+            if (refresh) await forget('proof:' + key);
+            void save('index:' + key, value);
+            return value;
+          }
           calls.delete(url); calls.delete(indexUrl);
           if (attempt) return { series, chapters };
         } catch (error) { calls.delete(url); calls.delete(indexUrl); if (attempt || now() >= deadline) throw error; }
@@ -438,17 +475,24 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
     const taskKey = JSON.stringify([original.key, type || '', genre || '']);
     const existing = qualifications.get(taskKey); if (existing) return existing;
     const promise = (async () => {
-      const proof = await load('proof:' + original.key);
-      if (proof?.series?.key === original.key && proof.series.chapterCoverage?.complete && proof.series.readability?.openingPage) { remember(proof.series); return proof; }
-      const value = await available(original, { deadline });
+      const proofKey = 'proof:' + original.key;
+      const [proof, value] = await Promise.all([load(proofKey), available(original, { deadline })]);
       if (!value?.series.chapterCoverage.complete || value.series.language !== 'en' || type && value.series.type !== type || !matchesGenre(value.series, genre)) return null;
       const opening = value.chapters.find(row => Number(row.number) === 1) ?? value.chapters[0];
       if (!opening) return null;
-      const pages = await pageManifest(value.series, opening, { deadline });
-      await probeImage(pages[0], deadline);
-      const verified = { ...value, series: remember({ ...value.series, chapterAvailability: 'verified',
-        readability: { openingPage: true, checkedAt: now(), latestListed: value.series.chapterCoverage.lastAvailable } }) };
-      await save('proof:' + original.key, verified); await save('index:' + original.key, verified);
+      const latestListed = value.series.chapterCoverage.lastAvailable;
+      // Older installs stored the entire index in this record. Reuse that proof when it matches.
+      const previous = proof?.readability ?? proof?.series?.readability;
+      const previousOpening = proof?.opening ?? proof?.chapters?.find(row => Number(row.number) === 1)?.key;
+      let readability = previous?.openingPage && previous.latestListed === latestListed && previousOpening === opening.key &&
+        (proof.count ?? proof.chapters?.length) === value.chapters.length ? previous : null;
+      if (!readability) {
+        const pages = await pageManifest(value.series, opening, { deadline });
+        await probeImage(pages[0], deadline);
+        readability = { openingPage: true, checkedAt: now(), latestListed };
+        void save(proofKey, { opening: opening.key, count: value.chapters.length, readability });
+      }
+      const verified = { ...value, series: remember({ ...value.series, chapterAvailability: 'verified', readability }) };
       put(indexes, original.key, { promise: Promise.resolve(verified), until: now() + fresh });
       return verified;
     })().catch(() => null);
@@ -521,10 +565,10 @@ export function createWebSources({ fetcher = (...args) => fetch(...args), resour
       const url = webSources[provider].url + sourcePath(provider, chapterId, true) + (provider === 'weeb' ? '/images?is_prev=False&reading_style=long_strip' : '');
       try {
         const html = await get(url, { refresh, ttl, deadline });
-        const canonical = meta(html, 'og:url') || [...html.matchAll(/<link\b([^>]*)>/gi)].map(([, tag]) => attrs(tag)).find(row => row.rel === 'canonical')?.href;
+        const canonical = meta(html, 'og:url') || linked(html, 'canonical');
         if (canonical && idFromUrl(provider, canonical, true) !== current.id) throw Error('The source returned a different chapter.');
         const pages = parseSourcePages(provider, html);
-        await save(cacheKey, pages, ttl); return pages;
+        void save(cacheKey, pages, ttl); return pages;
       } catch (error) { calls.delete(url); await forget(cacheKey); await forget('proof:' + series.key); throw error; }
     })().catch(error => { manifests.delete(key); throw error; });
     put(manifests, key, { promise, until: now() + ttl }); return promise;

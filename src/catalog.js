@@ -1,6 +1,6 @@
 import { createReadableCatalog } from './reading-catalog.js';
 import { descriptionText, plainText } from './html-text.js';
-import { automaticSources, extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
+import { extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
 export const formats = {
   manga: 'Manga',
@@ -131,11 +131,13 @@ export async function bundledCatalog({ provider, type, query = '', page = 1, siz
 }
 
 const readableCatalog = createReadableCatalog({ reader: sourceReader });
-export const cachedReadingCatalog = options => extraSourcesEnabled ? readableCatalog.cached({ ...options, ...(isExtraSource(options.provider) ? { providers: [options.provider] } : {}) }) : null;
+const readingProvider = provider => extraSourcesEnabled && (provider === 'all' || provider === 'kitsu' || isExtraSource(provider));
+const readingOptions = options => isExtraSource(options.provider) ? { ...options, providers: [options.provider] } : options;
+export const cachedReadingCatalog = options => readingProvider(options.provider) ? readableCatalog.cached(readingOptions(options)) : null;
 
 export async function searchSeries(options) {
-  if (extraSourcesEnabled) return readableCatalog.search(options, { onUpdate: options.onUpdate });
-  const sources = extraSourcesEnabled ? automaticSources(options.type) : ['kitsu'];
+  if (extraSourcesEnabled) return readableCatalog.search(options, options);
+  const sources = ['kitsu'];
   const responses = await Promise.allSettled([
     ...sources.map(provider => catalog({ ...options, provider })),
   ]);
@@ -165,9 +167,8 @@ export function mergeReadingResults(items) {
   return merged;
 }
 
-export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular', genre = '', onUpdate }) {
-  if (extraSourcesEnabled && (provider === 'all' || provider === 'kitsu')) return searchSeries({ type, query, page, size, sort, genre, onUpdate });
-  if (isExtraSource(provider) && extraSourcesEnabled) return readableCatalog.search({ type, query, page, size, sort, genre, providers: [provider] }, { onUpdate });
+export async function catalog({ provider, type, query = '', page = 1, size = 15, sort = 'popular', genre = '', onUpdate, signal }) {
+  if (readingProvider(provider)) return readableCatalog.search(readingOptions({ provider, type, query, page, size, sort, genre }), { onUpdate, signal });
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
     return provider === 'kitsu'

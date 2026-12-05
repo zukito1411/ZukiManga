@@ -36,6 +36,7 @@ let reader;
 let installPrompt;
 let pendingImportTitle;
 let titleRecovery;
+let catalogNavigation;
 
 function esc(value) {
   return String(value ?? '').replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -59,13 +60,13 @@ function parsePath() {
   const type = Object.hasOwn(formats, key) ? key : 'manga';
   let source = p.get('source');
   if (extraSourcesEnabled && source === 'kitsu') source = defaultSource;
-  if (kind === 'browse' && webSources[source] && !webSources[source].formats.includes(type)) source = defaultSource;
+  if (kind === 'browse' && isExtraSource(source) && !webSources[source].formats.includes(type)) source = defaultSource;
   return {
     kind: ['browse', 'search', 'library', 'title', 'reader'].includes(kind) ? kind : 'discover',
     type,
     key,
     page,
-    query: (p.get('q') || '').slice(0, 150),
+    query: (p.get('q') || '').trim().slice(0, 150),
     source: ['kitsu', ...(extraSourcesEnabled ? ['all', ...Object.keys(webSources)] : [])].includes(source) ? source : defaultSource,
     sort: ['title', 'recent'].includes(p.get('sort')) ? p.get('sort') : 'popular',
     genre: selectedGenre(p.get('genre')),
@@ -81,11 +82,12 @@ function listUrl(next = {}) {
   if (page > 1) params.set('page', page);
   if (comicPage > 1 && kind === 'search') params.set('comics', comicPage);
   if (sort !== 'popular') params.set('sort', sort);
-  if (selectedGenre(genre) && (kind === 'search' || type !== 'comics')) params.set('genre', genre);
+  if (selectedGenre(genre)) params.set('genre', genre);
   if (source !== defaultSource) params.set('source', source);
   const path = kind === 'discover' ? '#/' : kind === 'search' ? '#/search' : '#/browse/' + type;
   return path + (params.size ? '?' + params : '');
 }
+const categoryUrl = type => listUrl({ kind: 'browse', type, query: '', page: 1, comicPage: 1, source: defaultSource });
 
 function link(href, label, glyph, cls = 'button') {
   return `<a class="${cls}" href="${esc(href)}">${glyph ? icon(glyph) : ''}<span>${esc(label)}</span></a>`;
@@ -104,7 +106,7 @@ function active(kind) {
 }
 
 function menu(items, mobile = false) {
-  return items.map(([kind, label, href]) => `<a href="${href}" class="nav-item${active(kind) ? ' selected' : ''}" ${active(kind) ? 'aria-current="page"' : ''}>${icon(kind, 19)}<span>${mobile && kind === 'library' ? 'Library' : label}</span></a>`).join('');
+  return items.map(([kind, label, href]) => `<a href="${esc(kind === 'browse' ? categoryUrl('manga') : href)}" class="nav-item${active(kind) ? ' selected' : ''}" ${active(kind) ? 'aria-current="page"' : ''}>${icon(kind, 19)}<span>${mobile && kind === 'library' ? 'Library' : label}</span></a>`).join('');
 }
 
 function searchBar() {
@@ -118,7 +120,7 @@ function searchBar() {
 function chrome() {
   const categoryLinks = Object.entries(formats).map(([kind, name]) => {
     const selected = view.kind === 'browse' && view.type === kind;
-    return `<a class="nav-item${selected ? ' selected' : ''}" href="#/browse/${kind}" ${selected ? 'aria-current="page"' : ''}>${icon(kind, 19)}<span>${name}</span></a>`;
+    return `<a class="nav-item${selected ? ' selected' : ''}" href="${esc(categoryUrl(kind))}" ${selected ? 'aria-current="page"' : ''}>${icon(kind, 19)}<span>${name}</span></a>`;
   }).join('');
   document.querySelector('#sidebar').innerHTML = `${brand()}
     <nav aria-label="Main navigation"><div class="nav-group">${menu(nav)}</div>
@@ -134,7 +136,7 @@ function chrome() {
 
 function categoryTabs(selected = '') {
   return `<nav class="category-tabs" aria-label="Catalog categories">${Object.entries(formats).map(([id, name]) =>
-    `<a class="category-tab${id === selected ? ' active' : ''}" href="${esc(listUrl({ kind: 'browse', type: id, query: '', page: 1, comicPage: 1, source: defaultSource }))}" ${id === selected ? 'aria-current="page"' : ''}>${icon(id, 18)}${name}</a>`).join('')}</nav>`;
+    `<a class="category-tab${id === selected ? ' active' : ''}" href="${esc(categoryUrl(id))}" ${id === selected ? 'aria-current="page"' : ''}>${icon(id, 18)}${name}</a>`).join('')}</nav>`;
 }
 
 function cover(item, cls = '') {
@@ -194,50 +196,66 @@ const discoverRows = [
   ['manhua', 'kitsu', 'Popular manhua'], ['comics', 'archive', 'Comics to read'],
 ];
 
-async function discover(ticket) {
+function catalogEmpty(result, glyph = 'book', shelf = false) {
+  if (result.hasNext) return state(glyph, 'No matching titles on this page', shelf ? 'Open View all for more results.' : 'Continue to the next page for more results.');
+  if (result.failedSources?.length) return state(glyph, 'Some titles could not load', 'Check your connection and try again.', action('refresh', 'Try again', '', 'secondary'));
+  return state(glyph, 'No matching titles', 'Try a different search or filter.');
+}
+
+function discover(ticket, signal) {
   const last = Object.values(library.progress).sort((a, b) => b.time - a.time).slice(0, 6).map(row => row.item);
+  const { sort, genre } = view;
+  const shelfHeading = (type, heading) => sort === 'title' ? formats[type] + ' A–Z' : sort === 'recent' ? 'Recent ' + formats[type].toLowerCase() : heading;
   main.innerHTML = `<section class="hero">
     <div class="hero-content"><p class="hero-kicker"><span></span> MANGA &amp; COMICS</p>
     <h1>Find your<br>next chapter.</h1>
     <p>Explore manga, manhwa, manhua, and classic comics in one reader.</p>
-    <div class="hero-actions">${link('#/browse/manga', 'Browse manga', 'arrow', 'button primary')}${link('#/browse/comics', 'Read comics', 'book', 'button hero-secondary')}</div></div>
+    <div class="hero-actions">${link(categoryUrl('manga'), 'Browse manga', 'arrow', 'button primary')}${link(categoryUrl('comics'), 'Read comics', 'book', 'button hero-secondary')}</div></div>
     </section>
     <div class="discover-tabs">${categoryTabs()}</div>
     ${controls()}
     ${last.length ? `<section class="shelf"><div class="shelf-head"><h2>Continue reading</h2>${link('#/library', 'My library', 'arrow', 'text-link')}</div>${cards(last, { resume: true })}</section>` : ''}
     ${discoverRows.map(([type, , heading]) => `<section class="shelf" aria-labelledby="shelf-${type}">
-      <div class="shelf-head"><h2 id="shelf-${type}">${heading}</h2>${link(listUrl({ kind: 'browse', type, query: '', page: 1 }), 'View all', 'arrow', 'text-link')}</div>
+      <div class="shelf-head"><h2 id="shelf-${type}">${shelfHeading(type, heading)}</h2>${link(categoryUrl(type), 'View all', 'arrow', 'text-link')}</div>
       <div data-shelf="${type}">${skeleton()}</div></section>`).join('')}
     <footer class="footer">${action('about', 'About ZukiManga', 'info', 'quiet')}</footer>`;
-  await Promise.all(discoverRows.map(async ([type, provider]) => {
-    const options = { type, provider, size: 6, ...(type !== 'comics' ? { genre: view.genre, sort: view.sort } : {}) };
-    const useReadingSources = extraSourcesEnabled && provider === 'kitsu';
+  const deferred = new Map();
+  const observer = extraSourcesEnabled && typeof IntersectionObserver === 'function' ? new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting || signal.aborted) continue;
+      observer.unobserve(entry.target);
+      deferred.get(entry.target)?.();
+      deferred.delete(entry.target);
+    }
+  }, { rootMargin: '240px 0px' }) : null;
+  signal.addEventListener('abort', () => observer?.disconnect(), { once: true });
+  for (const [type, provider] of discoverRows) {
+    const online = extraSourcesEnabled && provider === 'kitsu';
+    const options = { type, provider, size: 6, sort, genre: type === 'comics' ? '' : genre, signal };
+    const shelf = main.querySelector('[data-shelf="' + type + '"]');
     let lastPaint;
-    const renderShelf = rows => {
-      if (ticket !== renderNumber) return;
-      const sample = type === 'comics' ? [pepperSeries, ...rows.slice(0, 5)] : rows.slice(0, 6);
-      const signature = JSON.stringify(cardsSignature(sample));
+    const renderShelf = result => {
+      if (ticket !== renderNumber || result.loading && !result.items.length) return;
+      const sample = type === 'comics' ? [pepperSeries, ...result.items.slice(0, 5)] : result.items.slice(0, 6);
+      const signature = JSON.stringify([cardsSignature(sample), result.failedSources?.length, result.hasNext]);
       if (signature === lastPaint) return;
       lastPaint = signature;
-      main.querySelector('[data-shelf="' + type + '"]').innerHTML = sample.length
-        ? cards(sample) : state(type, 'Find your next chapter', 'Explore another category or your library.');
+      shelf.innerHTML = sample.length ? cards(sample) : catalogEmpty(result, type, true);
     };
-    // Android shelves show online reading catalogs only, never metadata placeholders.
-    if (!useReadingSources) {
-      const bundled = await bundledCatalog(options).catch(() => null);
-      if (bundled) { renderShelf(bundled.items); return; }
-    }
-    if (ticket !== renderNumber) return;
-    try {
-      const previous = cachedReadingCatalog(options);
-      if (previous) renderShelf(previous.items);
-      const result = await catalog({ ...options, provider: useReadingSources ? 'all' : provider, onUpdate: value => renderShelf(value.items) });
-      renderShelf(result.items);
-    } catch {
-      if (ticket === renderNumber) main.querySelector('[data-shelf="' + type + '"]').innerHTML =
-        state(type, 'Find your next chapter', 'Explore another category or your library.');
-    }
-  }));
+    const previous = cachedReadingCatalog(options) ?? cachedReadingCatalog({ ...options, size: 15 });
+    if (previous) renderShelf(previous);
+    const load = async () => {
+      try {
+        const bundled = !online && await bundledCatalog(options).catch(() => null);
+        if (signal.aborted) return;
+        renderShelf(bundled || await catalog({ ...options, onUpdate: renderShelf }));
+      } catch { renderShelf(previous ?? { items: [], failedSources: [provider] }); }
+    };
+    if (observer && online && type !== 'manga') {
+      deferred.set(shelf, load);
+      observer.observe(shelf);
+    } else void load();
+  }
 }
 
 function controls(showGenres = true) {
@@ -247,7 +265,7 @@ function controls(showGenres = true) {
     </select></label>` : ''}
     <label>Sort <select data-filter="sort">
       <option value="popular">${view.query ? 'Relevance' : 'Popular'}</option>
-      <option value="recent" ${view.sort === 'recent' ? 'selected' : ''}>Newest</option>
+      <option value="recent" ${view.sort === 'recent' ? 'selected' : ''}>${extraSourcesEnabled && showGenres ? 'Recent' : 'Newest'}</option>
       <option value="title" ${view.sort === 'title' ? 'selected' : ''}>Title A–Z</option>
     </select></label></div>`;
 }
@@ -262,23 +280,29 @@ function pager(page, results, pageKey = 'page') {
 }
 
 async function resultSection(element, options, ticket, pageKey) {
-  let lastPaint;
+  let lastPaint, live = false;
   const paint = result => {
     if (ticket !== renderNumber) return;
-    const signature = JSON.stringify([cardsSignature(result.items), result.hasNext]);
+    const signature = JSON.stringify([cardsSignature(result.items), result.hasNext, result.loading, result.failedSources?.length]);
     if (signature === lastPaint) return;
     lastPaint = signature;
     element.innerHTML = `<div class="results-meta"><span>ZukiManga catalog</span><span>${result.items.length.toLocaleString()} titles</span></div>
-      ${result.items.length ? cards(result.items) : state('book', 'Find your next chapter', 'Explore another title, category or your library.')}
-      ${pager(options.page, result, pageKey)}`;
+      ${result.items.length ? cards(result.items) : catalogEmpty(result)}
+      ${result.loading ? '' : pager(options.page, result, pageKey)}`;
   };
-  const previous = cachedReadingCatalog(options);
-  if (previous) paint(previous);
-  try { paint(await catalog({ ...options, onUpdate: paint })); }
-  catch { paint({ items: [], hasNext: false }); }
+  const preview = options.page === 1 && options.type && cachedReadingCatalog({ ...options, size: 6 });
+  if (preview) paint({ ...preview, loading: true });
+  if (options.provider === 'archive' || !extraSourcesEnabled && options.provider === 'kitsu') {
+    bundledCatalog(options).then(result => {
+      if (!live && result.items.length) paint({ ...result, loading: true });
+    }).catch(() => {});
+  }
+  const update = result => { live = true; paint(result); };
+  try { update(await catalog({ ...options, onUpdate: update })); }
+  catch { update({ items: [], failedSources: [options.provider] }); }
 }
 
-async function browse(ticket) {
+async function browse(ticket, signal) {
   const { type, page, sort, source, genre } = view;
   const provider = type === 'comics' ? 'archive' : source;
   main.innerHTML = `<div class="page-head"><h1>${formats[type]}</h1>
@@ -286,10 +310,10 @@ async function browse(ticket) {
     ${categoryTabs(type)}${controls(provider !== 'archive')}
     ${type === 'comics' && page === 1 ? `<a class="featured-series" href="${titleUrl(pepperSeries.key)}"><img src="${pepperSeries.cover}" alt="" loading="lazy"><div><span>Open webcomic</span><strong>Pepper &amp; Carrot</strong><small>Read episodes in ZukiManga</small></div>${icon('arrow')}</a>` : ''}
     <div id="results">${skeleton(12)}</div>`;
-  await resultSection(main.querySelector('#results'), { type, page, provider, sort, ...(type !== 'comics' ? { genre } : {}) }, ticket);
+  await resultSection(main.querySelector('#results'), { type, page, provider, sort, signal, ...(type !== 'comics' ? { genre } : {}) }, ticket);
 }
 
-async function search(ticket) {
+async function search(ticket, signal) {
   const { query, page, comicPage, sort, source, genre } = view;
   main.innerHTML = `<div class="page-head"><h1>Search</h1><p>Search manga, manhwa, manhua, and classic comics by title.</p></div>
     <form class="query-form" role="search" data-search>
@@ -301,8 +325,8 @@ async function search(ticket) {
       state('search', 'Find a title', 'Enter a title above or explore the catalog.', link('#/browse/manga', 'Browse manga', 'arrow', 'button secondary'))}`;
   if (!query) return;
   await Promise.all([
-    resultSection(main.querySelector('#series-results'), { provider: source, query, page, sort, genre }, ticket),
-    resultSection(main.querySelector('#comic-results'), { provider: 'archive', query, page: comicPage, sort }, ticket, 'comics'),
+    resultSection(main.querySelector('#series-results'), { provider: source, query, page, sort, genre, signal }, ticket),
+    resultSection(main.querySelector('#comic-results'), { provider: 'archive', query, page: comicPage, sort, signal }, ticket, 'comicPage'),
   ]);
 }
 
@@ -667,6 +691,8 @@ function about() {
 
 async function render() {
   const ticket = ++renderNumber;
+  catalogNavigation?.abort();
+  catalogNavigation = new AbortController();
   closeReader();
   view = parsePath();
   document.body.classList.toggle('reading', view.kind === 'reader');
@@ -674,7 +700,7 @@ async function render() {
   window.scrollTo(0, 0);
   chrome();
   try {
-    await ({ discover, browse, search, library: libraryScreen, title: detail, reader: openReader })[view.kind](ticket);
+    await ({ discover, browse, search, library: libraryScreen, title: detail, reader: openReader })[view.kind](ticket, catalogNavigation.signal);
   } catch (error) {
     if (ticket === renderNumber) main.innerHTML = state('book', 'Find your next chapter', 'Explore your library or choose another title.', link('#/library', 'My library', 'bookmark', 'button secondary'));
   }
