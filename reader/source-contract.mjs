@@ -29,6 +29,15 @@ export function sourcePath(provider, id, chapter = false) {
 export const sourceChapterKey = (provider, seriesId, id) => `source-chapter:${provider}:${seriesId}:${id}`;
 
 function titleKey(value) { return String(value).normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''); }
+export function exactTitleMatch(query) {
+  const key = titleKey(query ?? '');
+  return item => Boolean(key) && [item.title, ...(item.aliases ?? [])].some(name => titleKey(name) === key);
+}
+
+export function exactTitleOrder(matches) {
+  return (a, b) => Number(matches(b)) - Number(matches(a));
+}
+
 export function sameEdition(item, candidate) {
   const names = new Set([item.title, ...(item.aliases ?? [])].map(titleKey).filter(Boolean));
   const variant = title => [...String(title).toLowerCase().matchAll(/full[- ]?colou?r|colou?red|webtoon|remake|reboot|one[- ]?shot/g)].map(value => value[0].replace(/[- ]/g, '')).sort().join(':');

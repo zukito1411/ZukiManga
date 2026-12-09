@@ -21,11 +21,15 @@ const nav = [
   ['library', 'My library', '#/library'],
 ];
 const encode = encodeURIComponent;
-function feedQuery(page) {
-  return page > 1 ? '?feed=' + page : '';
+const listRoute = value => /^#\/(?:search|browse(?:\/(?:manga|manhwa|manhua|comics))?|library)?(?:\?[^#]*)?$/.test(value ?? '') ? value : '';
+function feedQuery(page, from) {
+  const params = new URLSearchParams();
+  if (page > 1) params.set('feed', page);
+  if (from) params.set('from', from);
+  return params.size ? '?' + params : '';
 }
-const titleUrl = (key, page) => '#/title/' + encode(key) + feedQuery(page);
-const readerUrl = (key, page) => '#/reader/' + encode(key) + feedQuery(page);
+const titleUrl = (key, page, from = view.from) => '#/title/' + encode(key) + feedQuery(page, from);
+const readerUrl = (key, page, from = view.from) => '#/reader/' + encode(key) + feedQuery(page, from);
 const defaultSource = extraSourcesEnabled ? 'all' : 'kitsu';
 let readingZoom = readZoom();
 
@@ -67,6 +71,7 @@ function parsePath() {
     key,
     page,
     query: (p.get('q') || '').trim().slice(0, 150),
+    from: listRoute(p.get('from')),
     source: ['kitsu', ...(extraSourcesEnabled ? ['all', ...Object.keys(webSources)] : [])].includes(source) ? source : defaultSource,
     sort: ['title', 'recent'].includes(p.get('sort')) ? p.get('sort') : 'popular',
     genre: selectedGenre(p.get('genre')),
@@ -167,15 +172,17 @@ function cards(items, { resume = false } = {}) {
   }
   items = unique;
   remember(items);
+  const from = listRoute(location.hash || '#/');
   return `<div class="card-grid">${items.map(item => {
     const progress = library.progress[item.key];
-    const href = resume ? readerUrl(item.key, item.feedPage) : titleUrl(item.key);
-    return `<a class="catalog-card" href="${href}" aria-label="${esc(item.title)}">
+    const href = resume ? readerUrl(item.key, item.feedPage, from) : titleUrl(item.key, undefined, from);
+    return `<a class="catalog-card" href="${esc(href)}" aria-label="${esc(item.title)}">
       ${cover(item)}
       <strong title="${esc(item.title)}">${esc(item.title)}</strong>
       <span class="card-meta">${resume && progress
         ? 'Page ' + (progress.index + 1) + ' of ' + progress.count
-        : esc([formats[item.type] ?? (isExtraSource(item.provider) ? 'Series' : 'Saved title'), item.year, item.availableChapters ? item.availableChapters + ' English chapters' : ''].filter(Boolean).join(' · '))}</span>
+        : esc([formats[item.type] ?? (isExtraSource(item.provider) ? 'Series' : 'Saved title'), item.year,
+          item.availableChapters ? item.availableChapters + ' English chapters' : '', item.chapterAvailability === 'indexed' ? 'Pages checked on open' : ''].filter(Boolean).join(' · '))}</span>
       ${resume && progress ? `<progress value="${progress.index + 1}" max="${progress.count}" aria-label="Reading progress"></progress>` : ''}
     </a>`;
   }).join('')}</div>`;
@@ -185,7 +192,7 @@ function skeleton(count = 6) {
   return `<div class="card-grid skeleton" role="status" aria-label="Loading titles">${'<div><div></div><span></span><span></span></div>'.repeat(count)}</div>`;
 }
 
-const cardsSignature = items => items.map(item => [item.key, item.title, item.cover, item.type, item.year, item.availableChapters]);
+const cardsSignature = items => items.map(item => [item.key, item.title, item.cover, item.type, item.year, item.availableChapters, item.chapterAvailability]);
 
 function state(glyph, title, detail, controls = '') {
   return `<div class="empty">${icon(glyph, 32)}<h2>${esc(title)}</h2><p>${esc(detail)}</p>${controls}</div>`;
@@ -290,7 +297,7 @@ async function resultSection(element, options, ticket, pageKey) {
       ${result.items.length ? cards(result.items) : catalogEmpty(result)}
       ${result.loading ? '' : pager(options.page, result, pageKey)}`;
   };
-  const preview = options.page === 1 && options.type && cachedReadingCatalog({ ...options, size: 6 });
+  const preview = options.query ? cachedReadingCatalog(options) : options.page === 1 && options.type && cachedReadingCatalog({ ...options, size: 6 });
   if (preview) paint({ ...preview, loading: true });
   if (options.provider === 'archive' || !extraSourcesEnabled && options.provider === 'kitsu') {
     bundledCatalog(options).then(result => {
@@ -308,7 +315,7 @@ async function browse(ticket, signal) {
   main.innerHTML = `<div class="page-head"><h1>${formats[type]}</h1>
     <p>${type === 'comics' ? 'Browse and read digitized public-domain comics.' : 'Browse series and read available chapters in ZukiManga.'}</p></div>
     ${categoryTabs(type)}${controls(provider !== 'archive')}
-    ${type === 'comics' && page === 1 ? `<a class="featured-series" href="${titleUrl(pepperSeries.key)}"><img src="${pepperSeries.cover}" alt="" loading="lazy"><div><span>Open webcomic</span><strong>Pepper &amp; Carrot</strong><small>Read episodes in ZukiManga</small></div>${icon('arrow')}</a>` : ''}
+    ${type === 'comics' && page === 1 ? `<a class="featured-series" href="${esc(titleUrl(pepperSeries.key, undefined, listRoute(location.hash)))}"><img src="${pepperSeries.cover}" alt="" loading="lazy"><div><span>Open webcomic</span><strong>Pepper &amp; Carrot</strong><small>Read episodes in ZukiManga</small></div>${icon('arrow')}</a>` : ''}
     <div id="results">${skeleton(12)}</div>`;
   await resultSection(main.querySelector('#results'), { type, page, provider, sort, signal, ...(type !== 'comics' ? { genre } : {}) }, ticket);
 }
@@ -370,6 +377,21 @@ function chapterList(title, rows, feed, itemKey, page) {
       link(readerUrl(row.key, row.feedPage), row.title, 'book', 'episode')).join('')}</div>${paging}</section>`;
 }
 
+function titleBackLink(item) {
+  let href = '#/', label = 'Discover';
+  if (view.from) {
+    href = view.from;
+    const kind = href.slice(2).split(/[/?]/)[0] || 'discover';
+    label = kind === 'search' ? 'Search results' : nav.find(([route]) => route === kind)[1];
+  } else if (item?.provider === 'local') {
+    href = '#/library';
+    label = 'My library';
+  } else if (item) {
+    href = '#/browse/' + (item.type || 'manga');
+    label = formats[item.type] ?? 'Series';
+  }
+  return `<a class="text-link detail-back" href="${esc(href)}"${view.from ? ' data-action="back-to-list"' : ''}>${icon('back', 16)} ${label}</a>`;
+}
 
 async function detail(ticket) {
   main.innerHTML = `<div role="status" class="loading">Loading title…</div>`;
@@ -377,7 +399,7 @@ async function detail(ticket) {
   let item = await routeItem(view.key);
   if (ticket !== renderNumber) return;
   if (!item) {
-    main.innerHTML = state('book', 'Find your next chapter', 'Choose another title from the catalog.', link('#/', 'Discover', 'discover', 'button secondary'));
+    main.innerHTML = state('book', 'Find your next chapter', 'Choose another title from the catalog.', titleBackLink());
     return;
   }
   remember([item]);
@@ -413,7 +435,7 @@ async function detail(ticket) {
     const startingChapter = seriesProgress?.item ?? chapterIndex[0] ?? chapters[0] ?? imported[0];
     const publisherLinks = (series?.links ?? item.links ?? []).filter(row => row.name === 'Official English edition' && httpsUrl(row.url));
     const synopsis = seriesSummary(item.description);
-    main.innerHTML = `<a class="text-link detail-back" href="${local ? '#/library' : '#/browse/' + (item.type || 'manga')}">${icon('back', 16)} ${local ? 'My library' : formats[item.type] ?? 'Series'}</a>
+    main.innerHTML = `${titleBackLink(item)}
       <section class="detail">
         ${cover(item, 'detail-cover')}
         <div class="detail-info"><p class="eyebrow">${formats[item.type] ?? 'Series'}</p>
@@ -429,6 +451,7 @@ async function detail(ticket) {
           ${!local ? action('import-title', 'Import chapters', 'plus', 'secondary') : ''}
         </div>
         ${feed ? `<p class="source-status">English chapters stay in this edition’s order.</p>` : ''}
+        ${item.chapterAvailability === 'indexed' ? '<p class="source-status">Page availability is checked when you open a chapter.</p>' : ''}
         ${chapterList(web ? 'Episodes' : 'English chapters', chapters, feed, item.key, web ? 1 : page)}
         ${publisherLinks.map(row => `<div class="source-actions"><a class="button secondary" href="${esc(httpsUrl(row.url))}" target="_blank" rel="noopener noreferrer">${esc(row.name)}</a></div>`).join('')}
         ${chapterList('On this device', imported, null, item.key, 1)}
@@ -503,7 +526,7 @@ function paintReader() {
   const gap = current.chapter && nextChapterGap(current.chapter, current.nextEpisode);
   main.innerHTML = `<div class="reader">
     <header class="reader-toolbar">
-      <a href="${titleUrl(item.seriesKey ?? item.key, item.feedPage)}" class="icon-button" aria-label="Back to title">${icon('back')}</a>
+      <a href="${esc(titleUrl(item.seriesKey ?? item.key, item.feedPage))}" class="icon-button" aria-label="Back to title">${icon('back')}</a>
       <h1 title="${esc(item.title)}">${esc(item.title)}</h1>
       <span id="page-counter" class="reader-progress" aria-label="Reading progress"></span>
       <div class="reader-zoom" role="group" aria-label="Reading size">
@@ -737,9 +760,24 @@ document.addEventListener('click', async event => {
     main.scrollIntoView({ block: 'start' });
     return;
   }
+  const sameTab = event.button === 0 && !event.ctrlKey && !event.metaKey && !event.shiftKey && !event.altKey;
+  const card = sameTab && event.target.closest('.catalog-card, .featured-series');
+  const from = card && listRoute(location.hash || '#/');
+  if (from) {
+    event.preventDefault();
+    history.pushState({ listBack: from }, '', card.getAttribute('href'));
+    void render();
+    return;
+  }
   const button = event.target.closest('[data-action]');
   if (!button) return;
   const name = button.dataset.action;
+  if (name === 'back-to-list' && sameTab) {
+    event.preventDefault();
+    if (history.state?.listBack === button.getAttribute('href')) history.back();
+    else location.replace(button.href);
+    return;
+  }
   if (name === 'about') about();
   if (name === 'import' || name === 'import-title') {
     pendingImportTitle = name === 'import-title' ? cache.get(view.key) : undefined;

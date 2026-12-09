@@ -1,14 +1,16 @@
-import { automaticSources, sameEdition } from '../reader/source-contract.mjs';
+import { automaticSources, exactTitleMatch, exactTitleOrder, sameEdition } from '../reader/source-contract.mjs';
 import { matchesGenre } from './genres.js';
 
 const FRESH = 15 * 60 * 1000, KEEP = 24 * 60 * 60 * 1000;
 const keyFor = o => JSON.stringify([o.type || '', o.genre || '', o.query?.trim() || '', o.sort || 'popular', o.page || 1, o.size || 15, o.providers || []]);
 const verified = item => item?.chapterAvailability === 'verified' && item.chapterCoverage?.complete && item.readability?.openingPage === true;
+const indexedMatch = (item, exact) => item?.chapterAvailability === 'indexed' && item.chapterCoverage?.complete && item.availableChapters > 0 && exact?.(item);
 const accepts = (item, o) => item?.key && item.title && item.language === 'en' && ['manga', 'manhwa', 'manhua'].includes(item.type) &&
   (!o.type || item.type === o.type) && matchesGenre(item, o.genre);
 const titleOrder = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' });
 const updateTime = item => item.updatedAt || (item.year && Date.UTC(Number(item.year), 0, 1)) || 0;
 const recentOrder = (a, b) => updateTime(b) - updateTime(a);
+const relevanceMatch = options => options.query?.trim() && (!options.sort || options.sort === 'popular') ? exactTitleMatch(options.query) : null;
 const orderFor = (options, provider) => options.sort === 'title' ? titleOrder
   : options.sort === 'recent' && (provider === 'pill' || provider === 'katana' && options.query) ? recentOrder : null;
 
@@ -16,7 +18,7 @@ const orderFor = (options, provider) => options.sort === 'title' ? titleOrder
 export function createReadableCatalog({ reader, providersFor = automaticSources, storage, now = Date.now, budget = 18000, concurrency = 3,
   maxPages = 2, providerBudget = 6000, candidateBudget = 5000 } = {}) {
   try { storage ??= globalThis.localStorage; } catch { /* Optional persistence. */ }
-  const sessions = new Map(), storageKey = 'zukimanga-readable-catalog-v5';
+  const sessions = new Map(), storageKey = 'zukimanga-readable-catalog-v6';
   let saved = {};
   try { saved = JSON.parse(storage?.getItem(storageKey) || '{}'); if (!saved || Array.isArray(saved) || typeof saved !== 'object') saved = {}; } catch { /* Optional cache. */ }
   const providersForOptions = options => options.providers ?? providersFor(options.type);
@@ -26,9 +28,11 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
     const entry = entryFor(keyFor(options));
     if (!Array.isArray(entry?.result?.items)) return null;
     const allowed = providersForOptions(options);
-    const items = entry.result.items.filter(item => allowed.includes(item.provider) && accepts(item, options) && verified(item));
+    const exact = relevanceMatch(options);
+    const firstPageExact = options.page > 1 ? null : exact;
+    const items = entry.result.items.filter(item => allowed.includes(item.provider) && accepts(item, options) && (verified(item) || indexedMatch(item, firstPageExact)));
     if (!items.length) return null;
-    const compare = orderFor(options, entry.result.selectedProvider);
+    const compare = exact ? exactTitleOrder(exact) : orderFor(options, entry.result.selectedProvider);
     if (compare) items.sort(compare);
     for (const item of items) reader.remember?.(item);
     return { ...entry.result, items, cached: true };
@@ -52,7 +56,21 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
     const seen = prior?.seenEditions ?? [], seenKeys = prior?.seenKeys ?? [];
     const attempted = new Set(seenKeys), sources = new Set(), failedSources = new Set();
     const end = now() + budget;
-    let emptyPage;
+    const exact = relevanceMatch(options), preferExact = page === 1 ? exact : null;
+    const byExact = exact && exactTitleOrder(exact);
+    const lookup = (provider, page, deadline) => bounded(() => reader.search(provider, { ...options, page, deadline }), deadline);
+    const backups = new Map();
+    let emptyPage, relatedPage;
+
+    function startBackups() {
+      if (backups.size || !active() || now() >= end) return;
+      const deadline = Math.min(end, now() + providerBudget + candidateBudget);
+      for (const provider of order.slice(1)) {
+        const request = lookup(provider, 1, deadline);
+        void request.catch(() => {});
+        backups.set(provider, request);
+      }
+    }
 
     function snapshot(items = [], selectedProvider, continuation, loading = false) {
       return { items, total: items.length, hasNext: Boolean(continuation && !continuation.exhausted), estimated: true, loading,
@@ -68,16 +86,27 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
         ? prior.continuation : { page: prior ? 1 : page, offset: 0, exhausted: false }) };
       const ranked = [];
       let visible = [], rank = 0, readPage = false;
-      const compare = orderFor(options, provider);
+      const compare = byExact || orderFor(options, provider);
 
       for (let fetched = 0; fetched < maxPages && !cursor.exhausted && visible.length < size && active() && now() < deadline; fetched++) {
         let response;
-        try { response = await bounded(() => reader.search(provider, { ...options, page: cursor.page, deadline }), deadline); }
-        catch { failedSources.add(provider); break; }
+        const primaryLookup = preferExact && provider === order[0] && order.length > 1 && !fetched;
+        // Keep fast exact matches on the first provider and overlap backup lookups when that search stalls.
+        const timer = primaryLookup ? setTimeout(startBackups, Math.min(1500, providerBudget / 2)) : undefined;
+        try {
+          const prefetched = cursor.page === 1 && backups.get(provider);
+          response = prefetched ? await bounded(() => prefetched, deadline) : await lookup(provider, cursor.page, deadline);
+        } catch { failedSources.add(provider); break; }
+        finally { clearTimeout(timer); }
         if (!active()) break;
         sources.add(provider);
         readPage = true;
-        const rows = response.items ?? [], pending = new Map();
+        const candidates = response.items ?? [];
+        if (primaryLookup && !candidates.some(exact)) startBackups();
+        const rows = byExact ? candidates.toSorted(byExact) : candidates;
+        const pending = new Map();
+        // Give title checks a fresh window when the provider's search uses most of its time.
+        if (options.query && !fetched && rows.length) deadline = Math.min(end, Math.max(deadline, now() + candidateBudget));
         let at = cursor.offset;
         while (active()) {
           while (at < rows.length && pending.size < concurrency && visible.length + pending.size < size && now() < deadline) {
@@ -86,21 +115,27 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
                 candidate.language && candidate.language !== 'en' || candidate.genreEvidence === 'directory' && !matchesGenre(candidate, options.genre)) continue;
             attempted.add(candidate.key);
             const position = rank++, limit = Math.min(deadline, now() + candidateBudget);
-            pending.set(position, bounded(() => reader.qualify(candidate, { deadline: limit, type: options.type, genre: options.genre }), limit)
+            const check = preferExact?.(candidate) && reader.available
+              ? () => reader.available(candidate, { deadline: limit })
+              : () => reader.qualify(candidate, { deadline: limit, type: options.type, genre: options.genre });
+            pending.set(position, bounded(check, limit)
               .then(choice => ({ position, value: choice?.series ?? choice }), () => ({ position })));
           }
           if (!pending.size) break;
           const { position, value } = await Promise.race(pending.values());
           pending.delete(position);
-          if (!active() || !accepts(value, options) || !verified(value) || seen.some(item => sameEdition(item, value))) continue;
+          if (!active() || !accepts(value, options) || (!verified(value) && !indexedMatch(value, preferExact)) || seen.some(item => sameEdition(item, value))) continue;
           const item = { ...value, readingOptions: [], alternativeSources: [], editionKeys: [value.key] };
           ranked.push({ position, item: reader.remember?.(item) ?? item });
           ranked.sort((a, b) => a.position - b.position);
           const unique = [];
           for (const row of ranked) if (!unique.some(item => sameEdition(item, row.item))) unique.push(row.item);
           visible = compare ? unique.sort(compare) : unique;
-          deadline = end;
-          if (!old || visible.length >= old.items.length) publish(snapshot(visible, provider, undefined, true));
+          const foundExact = preferExact && visible.some(exact);
+          if (!preferExact || foundExact) deadline = end;
+          if ((!relatedPage || foundExact) && (!old || visible.length >= old.items.length || foundExact)) {
+            publish(snapshot(visible, provider, undefined, true));
+          }
         }
         cursor.offset = at;
         if (at >= rows.length) {
@@ -110,10 +145,15 @@ export function createReadableCatalog({ reader, providersFor = automaticSources,
         }
       }
 
-      if (visible.length) return snapshot(visible, provider, cursor);
+      if (visible.length) {
+        const result = snapshot(visible, provider, cursor);
+        if (!preferExact || visible.some(exact)) return result;
+        relatedPage ??= result;
+      }
       if (readPage && !cursor.exhausted && !emptyPage) emptyPage = { provider, cursor };
     }
 
+    if (relatedPage) return { ...relatedPage, sources: [...sources], failedSources: [...failedSources] };
     if (old) return old;
     return snapshot([], emptyPage?.provider, emptyPage?.cursor);
   }

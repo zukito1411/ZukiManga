@@ -43,6 +43,63 @@ test('same-edition aliases deduplicate search results; distinct color editions s
  const { engine } = setup({ katana: rows });
  assert.deepEqual((await engine.search({ query: 'Example' })).items.map(item => item.title), ['Example', 'Example (Full Color)']);
 });
+test('relevance verifies exact title aliases ahead of related candidates before paging', async () => {
+ const exact = { ...series('katana', 'Unital Ring'), aliases: ['Sword Art Online: Unital Ring'] };
+ const { engine, checks, calls } = setup({
+  katana: [series('katana', 'Sword Art Online: Aincrad'), exact],
+  pill: [series('pill', 'Sword Art Online: Unital Ring')],
+ });
+ const result = await engine.search({ query: 'sword art online unital ring', size: 1 });
+ assert.deepEqual(result.items.map(item => item.key), [exact.key]);
+ assert.deepEqual(checks, [exact.key]);
+ assert.deepEqual(calls, [['katana', 1]]);
+});
+test('relevance prefers the backup exact match when the primary has related titles', async () => {
+ const { engine } = setup({
+  katana: [series('katana', 'Sword Art Online: Aincrad')],
+  pill: [series('pill', 'Sword Art Online: Unital Ring')],
+ });
+ const result = await engine.search({ query: 'Sword Art Online Unital Ring' });
+ assert.equal(result.items[0].title, 'Sword Art Online: Unital Ring');
+ assert.equal(result.selectedProvider, 'pill');
+});
+test('an exact search shows a complete chapter index when page checks are still pending', async () => {
+ const item = series('pill', 'Sword Art Online: Unital Ring');
+ const indexed = { ...item, chapterAvailability: 'indexed', chapterCoverage: { complete: true }, availableChapters: 11 };
+ const { engine } = setup({ pill: [item, series('pill', 'Sword Art Online: Aincrad')] }, {
+  available: async candidate => candidate.key === item.key ? { series: indexed } : null,
+  qualify: async () => null,
+ });
+ const options = { query: 'Sword Art Online Unital Ring' };
+ assert.deepEqual((await engine.search(options)).items.map(value => value.chapterAvailability), ['indexed']);
+ assert.equal(engine.cached(options).items[0].key, item.key);
+ assert.deepEqual((await engine.search({})).items, []);
+});
+test('a slow search leaves a separate window to verify the returned title', async () => {
+ let clock = 1000;
+ const item = series('pill', 'Sword Art Online: Unital Ring');
+ const { engine } = setup({ pill: [item] }, {
+  search: async () => { clock += 79; return { items: [item], hasNext: false }; },
+  qualify: async (value, { deadline }) => deadline - clock >= 50 ? verified(value) : null,
+ }, { now: () => clock, candidateBudget: 50 });
+ const result = await engine.search({ query: 'Sword Art Online Unital Ring' });
+ assert.equal(result.items[0].key, item.key);
+});
+test('relevance starts backup lookups while a slow primary search is still pending', async () => {
+ let finishPrimary, primaryDeadline, backupStarted;
+ const primary = new Promise(resolve => { finishPrimary = resolve; });
+ const item = series('pill', 'Sword Art Online: Unital Ring');
+ const { engine } = setup({ katana: [], pill: [item] }, {
+  search: async (provider, { deadline }) => {
+   if (provider === 'katana') { primaryDeadline = deadline; return primary; }
+   backupStarted = Date.now();
+   finishPrimary({ items: [], hasNext: false });
+   return { items: [item], hasNext: false };
+  },
+ }, { budget: 1000, providerBudget: 300 });
+ assert.equal((await engine.search({ query: 'Sword Art Online Unital Ring' })).items[0].key, item.key);
+ assert.ok(backupStarted < primaryDeadline);
+});
 test('bounded checks publish the first batch while the remaining candidates are still loading', async () => {
  let release; const stalled = new Promise(resolve => { release = resolve; }); const updates = [];
  const { engine } = setup({ katana: [series('katana', 'First'), series('katana', 'Second')] }, { qualify: async item => { if (item.title === 'Second') await stalled; return verified(item); } }, { concurrency: 2 });

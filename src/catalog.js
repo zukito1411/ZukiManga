@@ -1,4 +1,5 @@
 import { createReadableCatalog } from './reading-catalog.js';
+import { exactTitleMatch, exactTitleOrder } from '../reader/source-contract.mjs';
 import { descriptionText, plainText } from './html-text.js';
 import { extraSourcesEnabled, isExtraSource, sameEdition, sourceReader, webSources } from './sources.js';
 
@@ -99,9 +100,11 @@ export function seriesSummary(value) {
 }
 
 export function indexPage(items, { type, query = '', page = 1, size = 15, sort = 'popular' }) {
-  let matches = items.filter(item => (!type || type === item.type) && matchText(item, query));
+  const exact = exactTitleMatch(query);
+  let matches = items.filter(item => (!type || type === item.type) && (exact(item) || matchText(item, query)));
   if (sort === 'title') matches = matches.toSorted((a, b) => a.title.localeCompare(b.title));
   if (sort === 'recent') matches = matches.toSorted((a, b) => b.year.localeCompare(a.year));
+  if (query && sort === 'popular') matches.sort(exactTitleOrder(exact));
   return { items: matches.slice((page - 1) * size, page * size), total: matches.length, hasNext: page * size < matches.length };
 }
 
@@ -171,9 +174,11 @@ export async function catalog({ provider, type, query = '', page = 1, size = 15,
   if (readingProvider(provider)) return readableCatalog.search(readingOptions({ provider, type, query, page, size, sort, genre }), { onUpdate, signal });
   if (provider !== 'kitsu' && provider !== 'archive') throw new Error('Unknown catalog source.');
   try {
-    return provider === 'kitsu'
+    const result = provider === 'kitsu'
       ? await kitsuPage({ type, query, page, size, sort })
       : await archivePage({ query, page, size, sort });
+    if (query && sort === 'popular') result.items.sort(exactTitleOrder(exactTitleMatch(query)));
+    return result;
   } catch {
     return bundledCatalog({ provider, type, query, page, size, sort });
   }
